@@ -45,9 +45,11 @@ interface UiChatEntry {
 }
 
 const STARTER_PROMPTS = [
-  "Create a new preset called Sniper with a crimson dot on key 5",
-  "Put a cyan T-shape crosshair on preset 2",
-  "Make a neon purple liquid glass theme",
+  "Create a loadout called Valorant",
+  "Apply Jolly Luair snow theme",
+  "Set crosshair scale to 135%",
+  "Switch menu layout to minimal",
+  "Create a Sniper preset with crimson dot on key 5",
   "Enable OBS Shield",
 ];
 
@@ -70,7 +72,7 @@ export function AiAssistantTab({
       id: "welcome-ai",
       role: "assistant",
       content:
-        "Welcome to Luair AI Assistant! Download Luair Candle (475 MB) with one click for 100% private local chat — or ask me right now to create presets, put crosshairs on slots, design themes, or toggle OBS Shield.",
+        "Welcome to Luair Candle (v2.1.0)! Ask me to manage your 5×10 Crosshair Loadouts, scale your reticle, apply Jolly Luair snow or save custom themes, switch Classic/Minimal layout, toggle OBS Shield, or build presets on any hotkey.",
       engineUsed: "Local AI Hub",
     },
   ]);

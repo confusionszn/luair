@@ -180,19 +180,16 @@ export class CrosshairRenderer {
       config.hasCircle ? effectiveCircleRadius : 0,
     );
 
+    const globalScale = Math.min(3, Math.max(0.25, config.scale ?? 1));
+
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(((config.rotation + this.spinAngle) * Math.PI) / 180);
+    ctx.scale(globalScale, globalScale);
     ctx.filter = config.blur > 0 ? `blur(${config.blur}px)` : "none";
 
+    // Animated GIFs freeze on canvas drawImage in WebView2; CrosshairCanvas renders an <img> layer for imgSrc.
     if (config.imgSrc) {
-      const img = this.customImage;
-      if (img && img.complete && img.naturalWidth > 0) {
-        const drawW = config.length * 2 || img.naturalWidth;
-        const drawH = config.length * 2 || img.naturalHeight;
-        ctx.globalAlpha = baseAlpha;
-        ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-      }
       ctx.restore();
       return;
     }

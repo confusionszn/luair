@@ -18,10 +18,12 @@ pub fn load_from_disk(app: &AppHandle) -> LuairState {
     if !path.exists() {
         return LuairState::default();
     }
-    match fs::read_to_string(&path) {
+    let mut state = match fs::read_to_string(&path) {
         Ok(raw) => serde_json::from_str::<LuairState>(&raw).unwrap_or_default(),
         Err(_) => LuairState::default(),
-    }
+    };
+    state.normalize_loadouts();
+    state
 }
 
 pub fn save_to_disk(app: &AppHandle, state: &LuairState) -> Result<(), String> {
@@ -49,8 +51,9 @@ pub fn get_state(app_state: State<'_, AppState>) -> Result<LuairState, String> {
 pub fn update_state(
     app: AppHandle,
     app_state: State<'_, AppState>,
-    state: LuairState,
+    mut state: LuairState,
 ) -> Result<LuairState, String> {
+    state.normalize_loadouts();
     let (prev_streamproof, prev_cloak_menu) = {
         let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
         let prev_sp = guard.ui.streamproof;
@@ -86,11 +89,46 @@ pub fn select_profile(
             .ok_or_else(|| format!("Profile '{profile_id}' not found"))?;
         guard.crosshair = profile.config;
         guard.active_profile_id = Some(profile.id);
+        guard.sync_profiles_into_active_loadout();
         guard.clone()
     };
 
     app_state.sync_hotkeys(&next_state);
     save_to_disk(&app, &next_state)?;
     let _ = app.emit("luair://state-updated", &next_state);
+    Ok(next_state)
+}
+
+#[tauri::command]
+pub fn select_loadout(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    loadout_id: String,
+) -> Result<LuairState, String> {
+    let next_state = {
+        let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
+        guard.activate_loadout(&loadout_id)?;
+        guard.clone()
+    };
+
+    app_state.sync_hotkeys(&next_state);
+    save_to_disk(&app, &next_state)?;
+    let _ = app.emit("luair://state-updated", &next_state);
+    let _ = app.emit("luair://loadout-switched", &loadout_id);
+    Ok(next_state)
+}
+
+#[tauri::command]
+pub fn cycle_loadout(app: AppHandle, app_state: State<'_, AppState>) -> Result<LuairState, String> {
+    let (next_state, next_id) = {
+        let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
+        let (id, _name) = guard.cycle_next_loadout()?;
+        (guard.clone(), id)
+    };
+
+    app_state.sync_hotkeys(&next_state);
+    save_to_disk(&app, &next_state)?;
+    let _ = app.emit("luair://state-updated", &next_state);
+    let _ = app.emit("luair://loadout-switched", &next_id);
     Ok(next_state)
 }

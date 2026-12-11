@@ -107,15 +107,22 @@ impl ModifierState {
 pub struct HotkeyTable {
     pub menu_toggle: Option<InputBinding>,
     pub ads_toggle: Option<InputBinding>,
+    pub loadout_cycle: Option<InputBinding>,
     pub enable_profile_hotkeys: bool,
     pub live_recoil_tracking: bool,
     pub profiles: Vec<(String, InputBinding)>,
+    pub loadouts: Vec<(String, InputBinding)>,
 }
 
 impl HotkeyTable {
     pub fn from_state(state: &LuairState) -> Self {
         let menu_toggle = parse_hotkey(&state.ui.hotkey);
         let ads_toggle = state.ui.ads_hotkey.as_deref().and_then(parse_hotkey);
+        let loadout_cycle = state
+            .ui
+            .loadout_cycle_hotkey
+            .as_deref()
+            .and_then(parse_hotkey);
         let profiles = state
             .profiles
             .iter()
@@ -125,14 +132,25 @@ impl HotkeyTable {
                 Some((p.id.clone(), binding))
             })
             .collect();
+        let loadouts = state
+            .loadouts
+            .iter()
+            .filter_map(|l| {
+                let spec = l.hotkey.as_deref()?;
+                let binding = parse_hotkey(spec)?;
+                Some((l.id.clone(), binding))
+            })
+            .collect();
 
         Self {
             menu_toggle,
             ads_toggle,
+            loadout_cycle,
             enable_profile_hotkeys: state.ui.enable_profile_hotkeys,
             live_recoil_tracking: state.crosshair.dynamic_spread
                 || state.crosshair.recoil_color_enabled,
             profiles,
+            loadouts,
         }
     }
 }
@@ -141,6 +159,8 @@ impl HotkeyTable {
 pub enum HotkeyAction {
     ToggleMenu,
     ToggleAds,
+    CycleLoadout,
+    SwitchLoadout(String),
     SwitchProfile(String),
 }
 
@@ -356,11 +376,35 @@ pub fn match_action(
         }
     }
 
+    // 3. Loadout cycle hotkey.
+    if let Some(cycle_bind) = &table.loadout_cycle {
+        if cycle_bind.trigger == trigger
+            && exact_modifiers_match(cycle_bind, mods)
+            && (!menu_focused || cycle_bind.has_modifiers())
+        {
+            return Some(HotkeyAction::CycleLoadout);
+        }
+    }
+
+    // 4. Direct per-loadout hotkeys (modified before bare).
+    for (id, bind) in &table.loadouts {
+        if bind.has_modifiers() && bind.trigger == trigger && exact_modifiers_match(bind, mods) {
+            return Some(HotkeyAction::SwitchLoadout(id.clone()));
+        }
+    }
+    if !menu_focused && !mods.alt() && !mods.meta() {
+        for (id, bind) in &table.loadouts {
+            if !bind.has_modifiers() && bind.trigger == trigger {
+                return Some(HotkeyAction::SwitchLoadout(id.clone()));
+            }
+        }
+    }
+
     if !table.enable_profile_hotkeys {
         return None;
     }
 
-    // 3. Modified profile binds take precedence over bare profile binds.
+    // 5. Modified profile binds take precedence over bare profile binds.
     for (id, bind) in &table.profiles {
         if bind.has_modifiers() && bind.trigger == trigger && exact_modifiers_match(bind, mods) {
             return Some(HotkeyAction::SwitchProfile(id.clone()));
@@ -603,6 +647,35 @@ fn dispatch_action(
             let _ = app.emit("luair://state-updated", &next_state);
             let _ = storage::save_to_disk(app, &next_state);
         }
+        HotkeyAction::CycleLoadout => {
+            let app_state = app.state::<AppState>();
+            let switched = {
+                let mut guard = app_state.state.lock().expect("AppState mutex poisoned");
+                guard.cycle_next_loadout().ok().map(|(id, _)| (guard.clone(), id))
+            };
+            if let Some((next_state, next_id)) = switched {
+                app_state.sync_hotkeys(&next_state);
+                let _ = app.emit("luair://state-updated", &next_state);
+                let _ = app.emit("luair://loadout-switched", &next_id);
+                let _ = storage::save_to_disk(app, &next_state);
+            }
+        }
+        HotkeyAction::SwitchLoadout(loadout_id) => {
+            let app_state = app.state::<AppState>();
+            let switched = {
+                let mut guard = app_state.state.lock().expect("AppState mutex poisoned");
+                guard
+                    .activate_loadout(&loadout_id)
+                    .ok()
+                    .map(|_| guard.clone())
+            };
+            if let Some(next_state) = switched {
+                app_state.sync_hotkeys(&next_state);
+                let _ = app.emit("luair://state-updated", &next_state);
+                let _ = app.emit("luair://loadout-switched", &loadout_id);
+                let _ = storage::save_to_disk(app, &next_state);
+            }
+        }
         HotkeyAction::SwitchProfile(profile_id) => {
             let app_state = app.state::<AppState>();
             let updated = {
@@ -611,6 +684,7 @@ fn dispatch_action(
                 {
                     guard.crosshair = profile.config;
                     guard.active_profile_id = Some(profile.id);
+                    guard.sync_profiles_into_active_loadout();
                     Some(guard.clone())
                 } else {
                     None
@@ -1049,5 +1123,26 @@ mod tests {
             Key::F10,
             t0 + Duration::from_millis(1450)
         ));
+    }
+
+    #[test]
+    fn matches_loadout_cycle_and_per_loadout_hotkeys() {
+        let mut state = LuairState::default();
+        state.loadouts[0].hotkey = Some("Ctrl+F1".to_string());
+        let table = HotkeyTable::from_state(&state);
+
+        let mut alt_mods = ModifierState::default();
+        alt_mods.alt_left = true;
+        assert_eq!(
+            match_action(&table, &alt_mods, InputTrigger::Key(Key::KeyL), false),
+            Some(HotkeyAction::CycleLoadout)
+        );
+
+        let mut ctrl_mods = ModifierState::default();
+        ctrl_mods.ctrl_left = true;
+        assert_eq!(
+            match_action(&table, &ctrl_mods, InputTrigger::Key(Key::F1), false),
+            Some(HotkeyAction::SwitchLoadout("loadout-1".to_string()))
+        );
     }
 }

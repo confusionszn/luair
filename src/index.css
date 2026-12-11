@@ -118,3 +118,34 @@ input[type="checkbox"] {
     transparent 74%
   );
 }
+
+@keyframes luair-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+:root[data-border-style="glow"] .luair-glass-shell,
+:root[data-border-style="glow"] .luair-solid-shell {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  box-shadow:
+    0 0 28px rgba(var(--accent-rgb), 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+:root[data-border-style="sharp"] .luair-glass-shell,
+:root[data-border-style="sharp"] .luair-solid-shell,
+:root[data-border-style="sharp"] .luair-glass-panel,
+:root[data-border-style="sharp"] .luair-solid-panel {
+  border-radius: 4px !important;
+  border-color: rgba(var(--accent-rgb), 0.4);
+}
+
+:root[data-compact-density="true"] .luair-glass-panel,
+:root[data-compact-density="true"] .luair-solid-panel {
+  padding-top: 0.65rem;
+  padding-bottom: 0.65rem;
+}

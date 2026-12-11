@@ -1,5 +1,6 @@
 import { useRef, type MouseEvent, type ReactNode } from "react";
 import type { ThemeConfig } from "../types/themes";
+import { ThemeBackgroundLayer } from "./ThemeBackgroundLayer";
 
 interface DynamicGlassShellProps {
   theme: ThemeConfig;
@@ -38,6 +39,8 @@ export function DynamicGlassShell({
         isGlass ? "luair-glass-shell" : "luair-solid-shell"
       }`}
     >
+      <ThemeBackgroundLayer theme={theme} />
+
       {/* Ambient Aurora Orbs + Dynamic Cursor Lighting for Liquid Glass */}
       {isGlass && (
         <>

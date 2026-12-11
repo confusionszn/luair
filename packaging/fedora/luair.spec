@@ -1,5 +1,5 @@
 Name:           luair
-Version:        2.0.4
+Version:        2.1.0
 Release:        1%{?dist}
 Summary:        Independent desktop crosshair overlay powered by Rust and Tauri v2
 
@@ -56,6 +56,9 @@ install -Dm0644 public/luair-icon.svg \
 %{_datadir}/icons/hicolor/scalable/apps/com.luair.overlay.svg
 
 %changelog
+* Thu Dec 10 2026 Luair Contributors <luairsupport@gmail.com> - 2.1.0-1
+- Add 5x10 Crosshair Loadouts with cycle hotkeys and export/import, crosshair scale slider, animated GIF crosshairs, Jolly Luair snow & trees theme, custom saved theme presets, background GIF speed & image grid studio, Classic vs Minimal upright layout, upgraded full-app Luair Candle AI, and Discord link
+
 * Wed Nov 25 2026 Luair Contributors <luairsupport@gmail.com> - 2.0.4-1
 - Expand AI preset & crosshair slot generation/editing/management, reinforce native window icon assignment across overlay and menu windows, and update official website
 

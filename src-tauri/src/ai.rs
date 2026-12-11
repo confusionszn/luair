@@ -17,12 +17,16 @@ use tokenizers::Tokenizer;
 
 use crate::{
     cloak, hotkeys,
-    schema::{CrosshairConfig, CrosshairProfile, LuairState, ThemeConfig},
+    schema::{
+        CrosshairConfig, CrosshairLoadout, CrosshairProfile, LuairState, ThemeConfig,
+        MAX_LOADOUTS, MAX_PRESETS_PER_LOADOUT,
+    },
     state::AppState,
     storage,
 };
 
 pub const DEFAULT_SUPPORT_EMAIL: &str = "luairsupport@gmail.com";
+pub const DEFAULT_DISCORD_URL: &str = "https://discord.gg/67anq5FpJ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelArch {
@@ -71,7 +75,7 @@ pub fn build_http_agent() -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_per_read(Some(Duration::from_secs(45)))
-        .user_agent("Luair/2.0.4")
+        .user_agent("Luair/2.1.0")
         .build();
     config.into()
 }
@@ -1076,6 +1080,29 @@ fn apply_json_to_crosshair(cfg: &mut CrosshairConfig, val: &serde_json::Value) {
     if let Some(b) = obj.get("animate").and_then(|v| v.as_bool()) {
         cfg.animate = b;
     }
+    if let Some(f) = obj.get("scale").and_then(|v| v.as_f64()) {
+        cfg.scale = (f as f32).clamp(0.25, 3.0);
+    }
+}
+
+fn extract_scale_from_prompt(lower: &str) -> Option<f32> {
+    if !lower.contains("scale") && !lower.contains("size") && !lower.contains("%") && !lower.contains("x ") {
+        return None;
+    }
+    let cleaned = lower.replace('%', " % ");
+    for token in cleaned.split_whitespace() {
+        let trimmed = token.trim_end_matches(|c| matches!(c, 'x' | ',' | '.' | '!' | '?'));
+        if let Ok(val) = trimmed.parse::<f32>() {
+            if trimmed.contains('.') || val <= 3.0 {
+                if (0.25..=3.0).contains(&val) {
+                    return Some((val * 100.0).round() / 100.0);
+                }
+            } else if (25.0..=300.0).contains(&val) {
+                return Some(((val / 100.0) * 100.0).round() / 100.0);
+            }
+        }
+    }
+    None
 }
 
 pub fn synthesize_crosshair_from_prompt(
@@ -1246,6 +1273,9 @@ pub fn synthesize_crosshair_from_prompt(
     if lower.contains("spin") {
         cfg.animate = true;
     }
+    if let Some(scale_val) = extract_scale_from_prompt(&lower) {
+        cfg.scale = scale_val;
+    }
 
     let bound_hotkey = llm_json
         .and_then(|v| v.get("hotkey").and_then(|h| h.as_str()))
@@ -1319,11 +1349,173 @@ fn apply_json_to_theme(theme: &mut ThemeConfig, val: &serde_json::Value) {
     }
 }
 
+fn builtin_theme_presets() -> Vec<ThemeConfig> {
+    vec![
+        ThemeConfig::default(),
+        ThemeConfig {
+            id: "jolly-luair".to_string(),
+            name: "Jolly Luair".to_string(),
+            surface_mode: "liquid-glass".to_string(),
+            background: "#08140d".to_string(),
+            surface: "#122419".to_string(),
+            text: "#fff7ed".to_string(),
+            muted_text: "#b6d4be".to_string(),
+            accent: "#ef4444".to_string(),
+            highlight: "#22c55e".to_string(),
+            blur_px: 22,
+            glass_opacity: 0.78,
+            border_refraction: 84,
+            dynamic_lighting: true,
+            corner_radius: 16,
+            seasonal_effect: "jolly-christmas".to_string(),
+            ..ThemeConfig::default()
+        },
+        ThemeConfig {
+            id: "cyberpunk-neon".to_string(),
+            name: "Cyberpunk Neon".to_string(),
+            surface_mode: "liquid-glass".to_string(),
+            background: "#090412".to_string(),
+            surface: "#160a26".to_string(),
+            text: "#f0f9ff".to_string(),
+            muted_text: "#b89fd6".to_string(),
+            accent: "#00f0ff".to_string(),
+            highlight: "#ff00aa".to_string(),
+            blur_px: 18,
+            glass_opacity: 0.78,
+            border_refraction: 92,
+            dynamic_lighting: true,
+            corner_radius: 10,
+            ..ThemeConfig::default()
+        },
+        ThemeConfig {
+            id: "obsidian-dark".to_string(),
+            name: "Obsidian Dark".to_string(),
+            surface_mode: "solid-minimal".to_string(),
+            background: "#09090b".to_string(),
+            surface: "#141418".to_string(),
+            text: "#f4f4f5".to_string(),
+            muted_text: "#a1a1aa".to_string(),
+            accent: "#e4e4e7".to_string(),
+            highlight: "#71717a".to_string(),
+            blur_px: 0,
+            glass_opacity: 1.0,
+            border_refraction: 20,
+            dynamic_lighting: false,
+            corner_radius: 12,
+            ..ThemeConfig::default()
+        },
+        ThemeConfig {
+            id: "arctic-frost".to_string(),
+            name: "Arctic Frost".to_string(),
+            surface_mode: "liquid-glass".to_string(),
+            background: "#e6f2fc".to_string(),
+            surface: "#f8fbff".to_string(),
+            text: "#0b1d33".to_string(),
+            muted_text: "#4a6482".to_string(),
+            accent: "#0284c7".to_string(),
+            highlight: "#38bdf8".to_string(),
+            blur_px: 26,
+            glass_opacity: 0.84,
+            border_refraction: 88,
+            dynamic_lighting: true,
+            corner_radius: 18,
+            ..ThemeConfig::default()
+        },
+        ThemeConfig {
+            id: "solar-gold".to_string(),
+            name: "Solar Gold".to_string(),
+            surface_mode: "liquid-glass".to_string(),
+            background: "#120d06".to_string(),
+            surface: "#1f170b".to_string(),
+            text: "#fef7e0".to_string(),
+            muted_text: "#c9b07a".to_string(),
+            accent: "#f59e0b".to_string(),
+            highlight: "#fde047".to_string(),
+            blur_px: 18,
+            glass_opacity: 0.8,
+            border_refraction: 76,
+            dynamic_lighting: true,
+            corner_radius: 14,
+            ..ThemeConfig::default()
+        },
+        ThemeConfig {
+            id: "emerald-matrix".to_string(),
+            name: "Emerald Matrix".to_string(),
+            surface_mode: "solid-minimal".to_string(),
+            background: "#040b07".to_string(),
+            surface: "#0a1710".to_string(),
+            text: "#dcfce7".to_string(),
+            muted_text: "#6ee7b7".to_string(),
+            accent: "#10b981".to_string(),
+            highlight: "#34d399".to_string(),
+            blur_px: 0,
+            glass_opacity: 1.0,
+            border_refraction: 30,
+            dynamic_lighting: false,
+            corner_radius: 8,
+            ..ThemeConfig::default()
+        },
+        ThemeConfig {
+            id: "crimson-pulse".to_string(),
+            name: "Crimson Pulse".to_string(),
+            surface_mode: "liquid-glass".to_string(),
+            background: "#130508".to_string(),
+            surface: "#210a10".to_string(),
+            text: "#fff1f2".to_string(),
+            muted_text: "#fda4af".to_string(),
+            accent: "#f43f5e".to_string(),
+            highlight: "#fb923c".to_string(),
+            blur_px: 20,
+            glass_opacity: 0.78,
+            border_refraction: 82,
+            dynamic_lighting: true,
+            corner_radius: 14,
+            ..ThemeConfig::default()
+        },
+    ]
+}
+
+fn find_matching_builtin_or_custom_theme(
+    prompt: &str,
+    custom_themes: &[ThemeConfig],
+) -> Option<ThemeConfig> {
+    let lower = prompt.to_ascii_lowercase();
+    for ct in custom_themes {
+        let cname = ct.name.trim().to_ascii_lowercase();
+        if !cname.is_empty() && lower.contains(&cname) {
+            return Some(ct.clone());
+        }
+    }
+    let builtins = builtin_theme_presets();
+    if lower.contains("jolly")
+        || lower.contains("christmas")
+        || lower.contains("holiday")
+        || lower.contains("xmas")
+        || lower.contains("santa")
+    {
+        return builtins.into_iter().find(|t| t.id == "jolly-luair");
+    }
+    for bt in &builtins {
+        if lower.contains(&bt.name.to_ascii_lowercase()) || lower.contains(&bt.id) {
+            return Some(bt.clone());
+        }
+    }
+    None
+}
+
 pub fn synthesize_theme_from_prompt(
     base: &ThemeConfig,
     prompt: &str,
     llm_json: Option<&serde_json::Value>,
 ) -> (ThemeConfig, String) {
+    let lower = prompt.to_ascii_lowercase();
+    if llm_json.is_none() {
+        if let Some(preset) = find_matching_builtin_or_custom_theme(prompt, &[]) {
+            let summary = format!("Switched theme to {} ({}).", preset.name, preset.accent);
+            return (preset, summary);
+        }
+    }
+
     let mut theme = base.clone();
     theme.id = "ai-custom".to_string();
     theme.name = "AI Studio Theme".to_string();
@@ -1331,8 +1523,6 @@ pub fn synthesize_theme_from_prompt(
     if let Some(val) = llm_json {
         apply_json_to_theme(&mut theme, val);
     }
-
-    let lower = prompt.to_ascii_lowercase();
 
     if lower.contains("solid") || lower.contains("minimal") || lower.contains("matte") {
         theme.surface_mode = "solid-minimal".to_string();
@@ -1347,11 +1537,27 @@ pub fn synthesize_theme_from_prompt(
         theme.dynamic_lighting = true;
     }
 
+    if lower.contains("snow") || lower.contains("christmas") || lower.contains("jolly") {
+        theme.seasonal_effect = "jolly-christmas".to_string();
+    } else if lower.contains("no snow") || lower.contains("disable snow") {
+        theme.seasonal_effect = "none".to_string();
+    }
+
     if lower.contains("light") || lower.contains("frost") || lower.contains("arctic") || lower.contains("white") {
         theme.background = "#e6f2fc".to_string();
         theme.surface = "#f8fbff".to_string();
         theme.text = "#0b1d33".to_string();
         theme.muted_text = "#4a6482".to_string();
+    } else if lower.contains("jolly") || lower.contains("christmas") {
+        theme.name = "Jolly Luair".to_string();
+        theme.id = "jolly-luair".to_string();
+        theme.background = "#08140d".to_string();
+        theme.surface = "#122419".to_string();
+        theme.text = "#fff7ed".to_string();
+        theme.muted_text = "#b6d4be".to_string();
+        theme.accent = "#ef4444".to_string();
+        theme.highlight = "#22c55e".to_string();
+        theme.seasonal_effect = "jolly-christmas".to_string();
     } else if lower.contains("purple") || lower.contains("violet") {
         theme.background = "#0d061a".to_string();
         theme.surface = "#190c30".to_string();
@@ -1396,24 +1602,97 @@ pub fn synthesize_theme_from_prompt(
     } else {
         "Solid Minimalist"
     };
-    let summary = format!("Applied AI {mode_label} theme (accent {}).", theme.accent);
+    let summary = format!("Applied {} ({mode_label}, accent {}).", theme.name, theme.accent);
     (theme, summary)
 }
 
-fn local_help_reply(prompt: &str) -> String {
+pub fn build_luair_system_prompt(snapshot: &LuairState) -> String {
+    let active_loadout = snapshot
+        .active_loadout_id
+        .as_deref()
+        .and_then(|id| snapshot.loadouts.iter().find(|l| l.id == id))
+        .map(|l| l.name.as_str())
+        .unwrap_or("Default Loadout");
+    let active_preset = snapshot
+        .active_profile_id
+        .as_deref()
+        .and_then(|id| snapshot.profiles.iter().find(|p| p.id == id))
+        .map(|p| p.name.as_str())
+        .unwrap_or("Custom");
+    format!(
+        "You are Luair Candle, the offline local AI built into Luair v2.1.0 (owned by Luaim, created by confusionszn; Discord {DEFAULT_DISCORD_URL}; YouTube https://youtube.com/@confusionszn; support {DEFAULT_SUPPORT_EMAIL}). Capabilities: 5 crosshair loadouts with 10 presets each (LUAIR-LO1 export/import & cycle hotkey), crosshair scale (25%-300%) + animated GIF crosshairs, OBS Shield (WDA_EXCLUDEFROMCAPTURE 0x11), 8 built-in themes including Jolly Luair (falling snow + Christmas trees), custom theme presets, background GIF speed/opacity & image grid tiling, Classic vs Minimal upright menu layout, and non-blocking pass-through hotkeys over SQLite Argon2id/AES-256-GCM vault. Live user state -> Loadout: '{active_loadout}' ({}/{} loadouts), Preset: '{active_preset}' ({}/{} slots), Scale: {:.0}%, Theme: '{}' ({}), Layout: {}, Menu Hotkey: {}, Loadout Key: {}, OBS Shield: {}. Be concise (2-4 sentences) and accurate.",
+        snapshot.loadouts.len(),
+        MAX_LOADOUTS,
+        snapshot.profiles.len(),
+        MAX_PRESETS_PER_LOADOUT,
+        snapshot.crosshair.scale * 100.0,
+        snapshot.ui.theme.name,
+        snapshot.ui.theme.surface_mode,
+        snapshot.ui.menu_layout,
+        snapshot.ui.hotkey,
+        snapshot.ui.loadout_cycle_hotkey.as_deref().unwrap_or("None"),
+        if snapshot.ui.streamproof { "ON" } else { "OFF" },
+    )
+}
+
+pub fn local_help_reply(prompt: &str, snapshot: &LuairState) -> String {
     let lower = prompt.to_ascii_lowercase();
-    if lower.contains("obs") || lower.contains("discord") || lower.contains("cloak") || lower.contains("stream") {
-        "Luair's OBS Shield uses Windows `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` (`0x11`) so the crosshair stays visible to you while hidden from OBS, Discord screenshares, and screenshots. Toggle it in the OBS Shield tab or system tray.".to_string()
+    if lower.contains("obs") || lower.contains("discord capture") || lower.contains("cloak") || lower.contains("stream") {
+        "Luair's OBS Shield uses Windows `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` (`0x11`) so crosshairs stay visible on your monitor while hidden from OBS, Discord screenshares, and recordings. Toggle it via the OBS Shield tab, tray menu, or just ask me to enable/disable OBS Shield.".to_string()
+    } else if lower.contains("discord") || lower.contains("youtube") || lower.contains("luaim") || lower.contains("confusionszn") || lower.contains("owner") {
+        format!(
+            "Luair is owned by Luaim, founded by confusionszn (https://youtube.com/@confusionszn). Join the official community & Luair Discord at {DEFAULT_DISCORD_URL}, or reach support at {DEFAULT_SUPPORT_EMAIL}."
+        )
+    } else if lower.contains("loadout") {
+        let names: Vec<String> = snapshot
+            .loadouts
+            .iter()
+            .enumerate()
+            .map(|(i, l)| format!("#{} \"{}\" ({} presets)", i + 1, l.name, l.profiles.len()))
+            .collect();
+        format!(
+            "You have {}/{} loadouts ({}). Each loadout holds up to {} presets, can be switched with `{}` or exported/imported as a `LUAIR-LO1:` code. Try \"Create a loadout called Valorant\" or \"Next loadout\".",
+            snapshot.loadouts.len(),
+            MAX_LOADOUTS,
+            names.join(", "),
+            MAX_PRESETS_PER_LOADOUT,
+            snapshot.ui.loadout_cycle_hotkey.as_deref().unwrap_or("Alt+L"),
+        )
+    } else if lower.contains("what") && (lower.contains("preset") || lower.contains("slot")) {
+        let names: Vec<String> = snapshot
+            .profiles
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("#{} {} [{}]", i + 1, p.name, p.hotkey.as_deref().unwrap_or("-")))
+            .collect();
+        format!(
+            "Your active loadout has {}/{} presets: {}. Ask me to create, update, switch, rename, or delete any preset!",
+            snapshot.profiles.len(),
+            MAX_PRESETS_PER_LOADOUT,
+            names.join(", ")
+        )
+    } else if lower.contains("jolly") || lower.contains("christmas") || lower.contains("snow") || lower.contains("gif") || lower.contains("minimal") || lower.contains("scale") {
+        "In Luair v2.1.0 you can scale any crosshair (25%-300%), paste animated GIFs into your crosshair or background with custom speed/opacity/grid tiling, enable the Jolly Luair falling-snow theme, or switch to the compact Minimal layout. Just ask me to apply any of those!".to_string()
     } else if lower.contains("hotkey") || lower.contains("bind") || lower.contains("mouse") || lower.contains("key") {
-        "Luair uses a non-blocking pass-through input hook (`rdev`), so pressing `1`, `2`, `3`, or `Mouse4` switches crosshair slots without delaying game inputs. Click any slot's key button in Profiles to bind any key or mouse button, or set the Menu Toggle hotkey (default `F10`) in Settings.".to_string()
+        format!(
+            "Luair uses non-blocking pass-through hotkeys (`rdev`). Your Menu key is `{}`, ADS toggle is `{}`, and Loadout Cycle key is `{}`. You can rebind presets, loadouts, or ask me like \"Change menu hotkey to F9\".",
+            snapshot.ui.hotkey,
+            snapshot.ui.ads_hotkey.as_deref().unwrap_or("None"),
+            snapshot.ui.loadout_cycle_hotkey.as_deref().unwrap_or("Alt+L"),
+        )
     } else if lower.contains("support") || lower.contains("email") || lower.contains("contact") || lower.contains("help") {
         format!(
-            "Need help or found a bug? Reach out anytime at {DEFAULT_SUPPORT_EMAIL} or open an issue on GitHub (https://github.com/confusionszn/luair/issues)."
+            "Reach official Luair support at {DEFAULT_SUPPORT_EMAIL}, join the Discord at {DEFAULT_DISCORD_URL}, or open an issue at https://github.com/confusionszn/luair/issues."
         )
     } else if lower.contains("vault") || lower.contains("account") || lower.contains("privacy") || lower.contains("offline") {
-        "Everything in Luair runs 100% locally with zero API keys or cloud servers. Your local account is protected in embedded SQLite with Argon2id password hashing and AES-256-GCM encryption.".to_string()
+        "Everything in Luair runs 100% locally with zero API keys or telemetry. Accounts live in embedded SQLite protected with Argon2id hashing and AES-256-GCM encryption.".to_string()
     } else {
-        "I'm ready locally! Ask me to create a new preset (e.g. \"Create a preset called Sniper with a crimson dot on key 5\"), put a crosshair on an existing preset (\"Put a cyan T-shape crosshair on preset 2\"), generate a multi-preset pack, design a theme, or toggle OBS Shield.".to_string()
+        format!(
+            "I'm Luair Candle (v2.1.0, active theme: '{}', layout: {}, OBS Shield: {}). Ask me to make presets, create loadouts (up to 5x10), scale crosshairs, switch to Jolly Luair snow theme, save custom theme presets, switch Minimal/Classic layout, or toggle OBS Shield!",
+            snapshot.ui.theme.name,
+            snapshot.ui.menu_layout,
+            if snapshot.ui.streamproof { "ON" } else { "OFF" },
+        )
     }
 }
 
@@ -1915,6 +2194,17 @@ pub fn apply_preset_or_crosshair_to_state(
     llm_json: Option<&serde_json::Value>,
     target_slot_id: Option<&str>,
 ) -> Result<(String, Option<String>), String> {
+    let result = apply_preset_or_crosshair_to_state_inner(state, prompt, llm_json, target_slot_id)?;
+    state.sync_profiles_into_active_loadout();
+    Ok(result)
+}
+
+fn apply_preset_or_crosshair_to_state_inner(
+    state: &mut LuairState,
+    prompt: &str,
+    llm_json: Option<&serde_json::Value>,
+    target_slot_id: Option<&str>,
+) -> Result<(String, Option<String>), String> {
     let action = parse_preset_action(prompt, &state.profiles);
 
     match action {
@@ -2276,6 +2566,385 @@ fn apply_generated_preset_or_crosshair(
     Ok((summary, bound_hotkey, next_state))
 }
 
+fn extract_quoted_or_after(prompt: &str, markers: &[&str]) -> Option<String> {
+    let lower = prompt.to_ascii_lowercase();
+    for marker in markers {
+        if let Some(pos) = lower.find(marker) {
+            let tail = prompt[pos + marker.len()..].trim();
+            let cleaned = tail
+                .trim_matches(|c| matches!(c, '"' | '\'' | '.' | '!' | '?' | '`'))
+                .split(&['.', '!', '?'][..])
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !cleaned.is_empty() && cleaned.len() <= 36 {
+                return Some(cleaned.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_first_1based_index(lower: &str, max_n: usize) -> Option<usize> {
+    for token in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if let Ok(n) = token.parse::<usize>() {
+            if (1..=max_n).contains(&n) {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+fn extract_percentage_or_float(lower: &str) -> Option<f32> {
+    for raw in lower.split_whitespace() {
+        let tok = raw.trim_matches(|c: char| matches!(c, ',' | '.' | '!' | '?'));
+        if let Some(num) = tok.strip_suffix('%') {
+            if let Ok(v) = num.parse::<f32>() {
+                return Some(v);
+            }
+        } else if let Some(num) = tok.strip_suffix('x') {
+            if let Ok(v) = num.parse::<f32>() {
+                return Some(v);
+            }
+        } else if let Ok(v) = tok.parse::<f32>() {
+            return Some(v);
+        }
+    }
+    None
+}
+
+pub fn apply_full_app_action(
+    state: &mut LuairState,
+    prompt: &str,
+) -> Option<Result<(String, Option<String>, bool), String>> {
+    let lower = prompt.to_ascii_lowercase();
+
+    // 1. OBS Shield toggle
+    let wants_shield_on = (lower.contains("enable")
+        || lower.contains("turn on")
+        || lower.contains("activate"))
+        && (lower.contains("shield") || lower.contains("cloak") || lower.contains("obs"));
+    let wants_shield_off = (lower.contains("disable")
+        || lower.contains("turn off")
+        || lower.contains("deactivate"))
+        && (lower.contains("shield") || lower.contains("cloak") || lower.contains("obs"));
+    if wants_shield_on || wants_shield_off {
+        let target = wants_shield_on;
+        state.ui.streamproof = target;
+        let msg = if target {
+            "Enabled OBS Shield (WDA_EXCLUDEFROMCAPTURE).".to_string()
+        } else {
+            "Disabled OBS Shield.".to_string()
+        };
+        return Some(Ok((msg, None, true)));
+    }
+
+    // 2. Menu Layout switch (Classic vs Minimal)
+    if lower.contains("layout")
+        || ((lower.contains("minimal") || lower.contains("compact") || lower.contains("upright") || lower.contains("classic"))
+            && (lower.contains("menu") || lower.contains("mode") || lower.contains("switch") || lower.contains("use")))
+    {
+        if lower.contains("minimal") || lower.contains("compact") || lower.contains("upright") || lower.contains("small") {
+            state.ui.menu_layout = "minimal".to_string();
+            return Some(Ok(("Switched menu layout to Minimal (compact upright window).".to_string(), None, false)));
+        }
+        if lower.contains("classic") || lower.contains("full") || lower.contains("standard") {
+            state.ui.menu_layout = "classic".to_string();
+            return Some(Ok(("Switched menu layout to Classic.".to_string(), None, false)));
+        }
+    }
+
+    // 3. Loadouts management (up to 5 loadouts x 10 presets)
+    if lower.contains("loadout") {
+        state.normalize_loadouts();
+
+        if lower.contains("hotkey") || lower.contains("keybind") || lower.contains("bind ") {
+            if let Some(hk) = detect_requested_hotkey(prompt) {
+                state.ui.loadout_cycle_hotkey = Some(hk.clone());
+                return Some(Ok((
+                    format!("Bound loadout cycle keybind to `{hk}`."),
+                    Some(hk),
+                    false,
+                )));
+            }
+        }
+
+        if lower.contains("cycle") || lower.contains("next loadout") {
+            match state.cycle_next_loadout() {
+                Ok((_next_id, name)) => {
+                    return Some(Ok((format!("Switched to next loadout \"{name}\"."), None, false)));
+                }
+                Err(e) => return Some(Err(e)),
+            }
+        }
+
+        if lower.contains("create ") || lower.contains("new ") || lower.contains("add ") {
+            if state.loadouts.len() >= MAX_LOADOUTS {
+                return Some(Err(format!(
+                    "All {MAX_LOADOUTS} loadout slots are full. Delete or overwrite a loadout first."
+                )));
+            }
+            let name = extract_quoted_or_after(prompt, &["called ", "named ", "loadout "])
+                .filter(|n| !n.eq_ignore_ascii_case("loadout"))
+                .unwrap_or_else(|| format!("Loadout {}", state.loadouts.len() + 1));
+            let id = format!("loadout-ai-{}", state.loadouts.len() + 1);
+            let mut profiles = crate::schema::default_profiles();
+            if let Some(first) = profiles.first_mut() {
+                first.config = state.crosshair.clone();
+            }
+            let first_profile_id = profiles.first().map(|p| p.id.clone());
+            let hotkey = detect_requested_hotkey(prompt);
+            state.loadouts.push(CrosshairLoadout {
+                id: id.clone(),
+                name: name.clone(),
+                hotkey: hotkey.clone(),
+                profiles,
+                active_profile_id: first_profile_id,
+            });
+            let _ = state.activate_loadout(&id);
+            return Some(Ok((
+                format!(
+                    "Created & activated loadout \"{name}\" ({}/{} loadouts, up to {} presets).",
+                    state.loadouts.len(),
+                    MAX_LOADOUTS,
+                    MAX_PRESETS_PER_LOADOUT
+                ),
+                hotkey,
+                false,
+            )));
+        }
+
+        if lower.contains("rename ") {
+            if let Some(new_name) = extract_quoted_or_after(prompt, &[" to "]) {
+                let idx = extract_first_1based_index(&lower, state.loadouts.len())
+                    .map(|n| n - 1)
+                    .or_else(|| {
+                        state
+                            .active_loadout_id
+                            .as_deref()
+                            .and_then(|id| state.loadouts.iter().position(|l| l.id == id))
+                    })
+                    .unwrap_or(0);
+                let old = state.loadouts[idx].name.clone();
+                state.loadouts[idx].name = new_name.clone();
+                return Some(Ok((
+                    format!("Renamed loadout #{} \"{old}\" to \"{new_name}\".", idx + 1),
+                    None,
+                    false,
+                )));
+            }
+        }
+
+        if lower.contains("delete ") || lower.contains("remove ") {
+            if state.loadouts.len() <= 1 {
+                return Some(Err("Cannot delete your only remaining loadout.".to_string()));
+            }
+            let idx = extract_first_1based_index(&lower, state.loadouts.len())
+                .map(|n| n - 1)
+                .or_else(|| {
+                    state
+                        .loadouts
+                        .iter()
+                        .position(|l| lower.contains(&l.name.to_ascii_lowercase()))
+                })?;
+            let removed = state.loadouts.remove(idx);
+            if state.active_loadout_id.as_deref() == Some(removed.id.as_str()) {
+                let fallback_id = state.loadouts[0].id.clone();
+                let _ = state.activate_loadout(&fallback_id);
+            }
+            return Some(Ok((
+                format!("Deleted loadout \"{}\".", removed.name),
+                None,
+                false,
+            )));
+        }
+
+        // Switch loadout by index or name
+        let target_id = extract_first_1based_index(&lower, state.loadouts.len())
+            .and_then(|n| state.loadouts.get(n - 1))
+            .map(|l| l.id.clone())
+            .or_else(|| {
+                state
+                    .loadouts
+                    .iter()
+                    .find(|l| lower.contains(&l.name.to_ascii_lowercase()))
+                    .map(|l| l.id.clone())
+            });
+        if let Some(id) = target_id {
+            if let Ok(name) = state.activate_loadout(&id) {
+                return Some(Ok((format!("Activated loadout \"{name}\"."), None, false)));
+            }
+        }
+    }
+
+    // 4. Crosshair visibility / reset / scale
+    if lower.contains("hide crosshair") {
+        state.crosshair.hide_crosshair = true;
+        return Some(Ok(("Hidden crosshair overlay.".to_string(), None, false)));
+    }
+    if lower.contains("show crosshair") || lower.contains("unhide crosshair") {
+        state.crosshair.hide_crosshair = false;
+        return Some(Ok(("Crosshair overlay is now visible.".to_string(), None, false)));
+    }
+    if lower.contains("reset crosshair") {
+        state.crosshair = CrosshairConfig::default();
+        if let Some(active_id) = state.active_profile_id.clone() {
+            if let Some(p) = state.profiles.iter_mut().find(|p| p.id == active_id) {
+                p.config = state.crosshair.clone();
+            }
+        }
+        state.sync_profiles_into_active_loadout();
+        return Some(Ok(("Reset active crosshair to default.".to_string(), None, false)));
+    }
+
+    let is_compound_crosshair_request = lower.contains("preset")
+        || lower.contains("slot")
+        || lower.contains("create ")
+        || lower.contains("make a ")
+        || lower.contains("put ");
+
+    if !is_compound_crosshair_request
+        && (lower.contains("scale")
+            || lower.contains("bigger")
+            || lower.contains("larger")
+            || lower.contains("smaller")
+            || lower.contains("shrink"))
+    {
+        let next_scale = if lower.contains("reset scale") || lower.contains("normal scale") {
+            Some(1.0)
+        } else if let Some(s) = extract_scale_from_prompt(prompt) {
+            Some(s)
+        } else if lower.contains("bigger") || lower.contains("larger") || lower.contains("scale up") {
+            Some((state.crosshair.scale * 1.25).clamp(0.25, 3.0))
+        } else if lower.contains("smaller") || lower.contains("shrink") || lower.contains("scale down") {
+            Some((state.crosshair.scale * 0.8).clamp(0.25, 3.0))
+        } else {
+            None
+        };
+        if let Some(s) = next_scale {
+            state.crosshair.scale = (s * 100.0).round() / 100.0;
+            if let Some(active_id) = state.active_profile_id.clone() {
+                if let Some(p) = state.profiles.iter_mut().find(|p| p.id == active_id) {
+                    p.config.scale = state.crosshair.scale;
+                }
+            }
+            state.sync_profiles_into_active_loadout();
+            return Some(Ok((
+                format!("Set crosshair scale to {:.0}%.", state.crosshair.scale * 100.0),
+                None,
+                false,
+            )));
+        }
+    }
+
+    // 5. Custom theme preset save/delete + media speed/grid + built-in/custom theme selection
+    if (lower.contains("save") || lower.contains("create custom"))
+        && lower.contains("theme")
+        && !lower.contains("crosshair")
+    {
+        let mut custom = state.ui.theme.clone();
+        let name = extract_quoted_or_after(prompt, &["as ", "called ", "named "])
+            .unwrap_or_else(|| format!("{} Custom", custom.name));
+        custom.id = format!(
+            "custom-{}",
+            name.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_ascii_lowercase()
+        );
+        custom.name = name.clone();
+        state.ui.custom_themes.retain(|t| !t.name.eq_ignore_ascii_case(&name));
+        state.ui.custom_themes.push(custom.clone());
+        state.ui.theme = custom;
+        state.ui.ui_theme = name.clone();
+        return Some(Ok((
+            format!("Saved custom theme preset \"{name}\" ({} saved).", state.ui.custom_themes.len()),
+            None,
+            false,
+        )));
+    }
+
+    if (lower.contains("clear") || lower.contains("remove"))
+        && (lower.contains("background gif") || lower.contains("background image") || lower.contains("wallpaper"))
+    {
+        state.ui.theme.bg_media_type = "none".to_string();
+        state.ui.theme.bg_media_src = None;
+        return Some(Ok(("Cleared custom background GIF/image.".to_string(), None, false)));
+    }
+
+    if lower.contains("gif") && (lower.contains("speed") || lower.contains("slower") || lower.contains("faster")) {
+        let speed = if lower.contains("faster") || lower.contains("speed up") {
+            (state.ui.theme.bg_gif_speed * 1.4).clamp(0.25, 3.0)
+        } else if lower.contains("slower") || lower.contains("slow down") {
+            (state.ui.theme.bg_gif_speed * 0.7).clamp(0.25, 3.0)
+        } else if let Some(val) = extract_percentage_or_float(&lower) {
+            (if val > 10.0 { val / 100.0 } else { val }).clamp(0.25, 3.0)
+        } else {
+            1.5
+        };
+        state.ui.theme.bg_gif_speed = (speed * 100.0).round() / 100.0;
+        return Some(Ok((
+            format!("Set background GIF speed to {:.2}x.", state.ui.theme.bg_gif_speed),
+            None,
+            false,
+        )));
+    }
+
+    if lower.contains("grid") && (lower.contains("background") || lower.contains("image") || lower.contains("theme") || lower.contains("tile")) {
+        state.ui.theme.bg_image_mode = "grid".to_string();
+        if let Some(cols) = extract_first_1based_index(&lower, 8) {
+            state.ui.theme.bg_grid_columns = cols.clamp(2, 8) as u32;
+        }
+        return Some(Ok((
+            format!("Enabled background image grid ({} columns).", state.ui.theme.bg_grid_columns),
+            None,
+            false,
+        )));
+    }
+
+    if let Some(matched_theme) = find_matching_builtin_or_custom_theme(prompt, &state.ui.custom_themes) {
+        if lower.contains("theme")
+            || lower.contains("jolly")
+            || lower.contains("christmas")
+            || lower.contains("snow")
+            || lower.contains("switch")
+            || lower.contains("apply")
+            || lower.contains("set")
+        {
+            let name = matched_theme.name.clone();
+            let accent = matched_theme.accent.clone();
+            state.ui.ui_theme = name.clone();
+            state.ui.ui_accent = accent.clone();
+            state.ui.theme = matched_theme;
+            return Some(Ok((
+                format!("Applied theme \"{name}\" ({accent})."),
+                None,
+                false,
+            )));
+        }
+    }
+
+    // 6. Global hotkeys
+    if lower.contains("menu hotkey") || lower.contains("toggle hotkey") {
+        if let Some(hk) = detect_requested_hotkey(prompt) {
+            state.ui.hotkey = hk.clone();
+            return Some(Ok((format!("Updated Menu Toggle hotkey to `{hk}`."), Some(hk), false)));
+        }
+    }
+    if lower.contains("ads hotkey") {
+        if lower.contains("clear") || lower.contains("remove") || lower.contains("disable") {
+            state.ui.ads_hotkey = None;
+            return Some(Ok(("Cleared ADS toggle hotkey.".to_string(), None, false)));
+        } else if let Some(hk) = detect_requested_hotkey(prompt) {
+            state.ui.ads_hotkey = Some(hk.clone());
+            return Some(Ok((format!("Updated ADS toggle hotkey to `{hk}`."), Some(hk), false)));
+        }
+    }
+
+    None
+}
+
 #[tauri::command]
 pub fn get_ai_status(app_state: State<'_, AppState>) -> Result<AiEngineStatus, String> {
     Ok(app_state.ai.status())
@@ -2467,7 +3136,27 @@ pub async fn ai_make_theme(
     app_state: State<'_, AppState>,
     prompt: String,
 ) -> Result<AiApplyResult, String> {
-    let base_theme = app_state.snapshot().ui.theme;
+    let base_snapshot = app_state.snapshot();
+    if let Some(matched) = find_matching_builtin_or_custom_theme(&prompt, &base_snapshot.ui.custom_themes) {
+        let summary = format!("Applied {} ({}).", matched.name, matched.accent);
+        let next_state = {
+            let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
+            guard.ui.ui_theme = matched.name.clone();
+            guard.ui.ui_accent = matched.accent.clone();
+            guard.ui.theme = matched;
+            guard.clone()
+        };
+        storage::save_to_disk(&app, &next_state)?;
+        let _ = app.emit("luair://state-updated", &next_state);
+        return Ok(AiApplyResult {
+            summary,
+            engine_used: "Luair Candle Action Engine".to_string(),
+            bound_hotkey: None,
+            state: next_state,
+        });
+    }
+
+    let base_theme = base_snapshot.ui.theme;
     let ai = app_state.ai.clone();
     let prompt_clone = prompt.clone();
 
@@ -2481,11 +3170,20 @@ pub async fn ai_make_theme(
     .map_err(|e| format!("AI theme task error: {e}"))?;
 
     let llm_json = raw_llm.as_deref().and_then(extract_json_object);
-    let (new_theme, summary) =
+    let (mut new_theme, mut summary) =
         synthesize_theme_from_prompt(&base_theme, &prompt, llm_json.as_ref());
 
+    let lower = prompt.to_ascii_lowercase();
     let next_state = {
         let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
+        if lower.contains("save") {
+            let name = extract_quoted_or_after(&prompt, &["as ", "called ", "named "])
+                .unwrap_or_else(|| new_theme.name.clone());
+            new_theme.name = name.clone();
+            guard.ui.custom_themes.retain(|t| !t.name.eq_ignore_ascii_case(&name));
+            guard.ui.custom_themes.push(new_theme.clone());
+            summary = format!("Created & saved custom theme \"{name}\" ({}).", new_theme.accent);
+        }
         guard.ui.ui_theme = new_theme.name.clone();
         guard.ui.ui_accent = new_theme.accent.clone();
         guard.ui.theme = new_theme;
@@ -2513,10 +3211,34 @@ pub async fn ai_chat(
     let lower = prompt.to_ascii_lowercase();
     let snapshot = app_state.snapshot();
 
-    let wants_shield_on = (lower.contains("enable") || lower.contains("turn on"))
-        && (lower.contains("shield") || lower.contains("cloak") || lower.contains("obs"));
-    let wants_shield_off = (lower.contains("disable") || lower.contains("turn off"))
-        && (lower.contains("shield") || lower.contains("cloak") || lower.contains("obs"));
+    // Try full-app deterministic intents first (loadouts, scale, minimal/classic layout, OBS shield, saved/Jolly themes, hotkeys, media settings)
+    {
+        let mut temp_state = snapshot.clone();
+        if let Some(action_res) = apply_full_app_action(&mut temp_state, &prompt) {
+            let (summary, _bound_hk, cloak_changed) = action_res?;
+            {
+                let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
+                *guard = temp_state.clone();
+            }
+            if cloak_changed {
+                let _ = cloak::apply_cloak_to_app(
+                    &app,
+                    temp_state.ui.streamproof,
+                    temp_state.ui.cloak_menu,
+                );
+            }
+            app_state.sync_hotkeys(&temp_state);
+            storage::save_to_disk(&app, &temp_state)?;
+            let _ = app.emit("luair://state-updated", &temp_state);
+            return Ok(AiChatResponse {
+                reply: format!("Done — {summary}"),
+                engine_used: "Luair Candle Action Engine".to_string(),
+                applied_action: Some(summary),
+                updated_state: Some(temp_state),
+            });
+        }
+    }
+
     let wants_theme = (lower.contains("make")
         || lower.contains("create")
         || lower.contains("change")
@@ -2556,29 +3278,6 @@ pub async fn ai_chat(
 
     let ai = app_state.ai.clone();
     let prompt_clone = prompt.clone();
-
-    if wants_shield_on || wants_shield_off {
-        let target = wants_shield_on;
-        let next_state = {
-            let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
-            guard.ui.streamproof = target;
-            guard.clone()
-        };
-        let _ = cloak::apply_cloak_to_app(&app, target, next_state.ui.cloak_menu);
-        storage::save_to_disk(&app, &next_state)?;
-        let _ = app.emit("luair://state-updated", &next_state);
-        let action = if target {
-            "Enabled OBS Shield (WDA_EXCLUDEFROMCAPTURE)".to_string()
-        } else {
-            "Disabled OBS Shield".to_string()
-        };
-        return Ok(AiChatResponse {
-            reply: format!("Done — {action}."),
-            engine_used: "Luair Candle Action Engine".to_string(),
-            applied_action: Some(action),
-            updated_state: Some(next_state),
-        });
-    }
 
     if wants_theme {
         let (raw_llm, engine_used) = tauri::async_runtime::spawn_blocking(move || {
@@ -2636,9 +3335,9 @@ pub async fn ai_chat(
         });
     }
 
+    let sys_prompt = build_luair_system_prompt(&snapshot);
     let (llm_reply, engine_used) = tauri::async_runtime::spawn_blocking(move || {
-        let sys = "You are Luair Candle, the built-in offline AI assistant inside Luair, a Rust + Tauri desktop crosshair overlay. Be concise (2-4 short sentences), accurate, and friendly. You can create/edit/switch/rename/delete crosshair presets, generate custom crosshairs and Liquid Glass/Solid themes, and toggle OBS Shield (WDA_EXCLUDEFROMCAPTURE). Support email: luairsupport@gmail.com.";
-        match ai.try_generate(sys, &messages, &prompt_clone, 140, 0.45) {
+        match ai.try_generate(&sys_prompt, &messages, &prompt_clone, 140, 0.45) {
             Some((text, engine)) => (Some(text), engine),
             None => (None, "Offline Intent Engine".to_string()),
         }
@@ -2647,7 +3346,7 @@ pub async fn ai_chat(
     .map_err(|e| format!("AI chat task error: {e}"))?;
 
     Ok(AiChatResponse {
-        reply: llm_reply.unwrap_or_else(|| local_help_reply(&prompt)),
+        reply: llm_reply.unwrap_or_else(|| local_help_reply(&prompt, &snapshot)),
         engine_used,
         applied_action: None,
         updated_state: None,
@@ -2947,5 +3646,50 @@ mod tests {
         assert_eq!(state.profiles[6].name, "Shotgun");
         assert!(state.profiles[6].config.has_circle);
         assert!(summary.contains("Created 3 presets"));
+    }
+
+    #[test]
+    fn full_app_action_handles_loadouts_scale_jolly_theme_and_minimal_layout() {
+        let mut state = LuairState::default();
+
+        // Create loadout
+        let (msg, _, _) = apply_full_app_action(&mut state, "Create loadout Valorant")
+            .expect("handled")
+            .expect("ok");
+        assert!(msg.contains("Valorant"));
+        assert_eq!(state.loadouts.len(), 2);
+
+        // Scale crosshair to 150%
+        let (msg, _, _) = apply_full_app_action(&mut state, "Set crosshair scale to 150%")
+            .expect("handled")
+            .expect("ok");
+        assert!(msg.contains("150%"));
+        assert!((state.crosshair.scale - 1.5).abs() < 0.01);
+
+        // Apply Jolly Luair theme
+        let (msg, _, _) = apply_full_app_action(&mut state, "Apply Jolly Luair theme")
+            .expect("handled")
+            .expect("ok");
+        assert!(msg.contains("Jolly Luair"));
+        assert_eq!(state.ui.theme.seasonal_effect, "jolly-christmas");
+
+        // Save current theme as custom preset
+        let (_, _, _) = apply_full_app_action(&mut state, "Save theme as North Pole")
+            .expect("handled")
+            .expect("ok");
+        assert_eq!(state.ui.custom_themes.len(), 1);
+        assert_eq!(state.ui.custom_themes[0].name, "North Pole");
+
+        // Switch to Minimal menu layout
+        let (msg, _, _) = apply_full_app_action(&mut state, "Switch menu layout to minimal")
+            .expect("handled")
+            .expect("ok");
+        assert!(msg.contains("Minimal"));
+        assert_eq!(state.ui.menu_layout, "minimal");
+
+        // Live state help reply includes Discord & loadouts info
+        let reply = local_help_reply("tell me about discord and luaim", &state);
+        assert!(reply.contains("https://discord.gg/67anq5FpJ"));
+        assert!(reply.contains("Luaim"));
     }
 }

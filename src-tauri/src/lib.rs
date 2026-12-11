@@ -175,6 +175,8 @@ pub fn run() {
             storage::get_state,
             storage::update_state,
             storage::select_profile,
+            storage::select_loadout,
+            storage::cycle_loadout,
             cloak::set_capture_cloak,
             cloak::get_capture_cloak_status,
             overlay::toggle_menu,

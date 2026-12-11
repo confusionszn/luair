@@ -1,4 +1,8 @@
 export type ThemeSurfaceMode = "liquid-glass" | "solid-minimal";
+export type ThemeSeasonalEffect = "none" | "jolly-christmas";
+export type ThemeBgMediaType = "none" | "image" | "gif";
+export type ThemeBgImageMode = "cover" | "contain" | "grid";
+export type ThemeBorderStyle = "subtle" | "glow" | "sharp";
 
 export interface ThemeConfig {
   id: string;
@@ -15,10 +19,42 @@ export interface ThemeConfig {
   borderRefraction: number;
   dynamicLighting: boolean;
   cornerRadius: number;
+  seasonalEffect: ThemeSeasonalEffect;
+  bgMediaType: ThemeBgMediaType;
+  bgMediaSrc: string | null;
+  bgMediaOpacity: number;
+  bgGifSpeed: number;
+  bgImageMode: ThemeBgImageMode;
+  bgGridColumns: number;
+  bgGridGap: number;
+  bgGridScale: number;
+  bgGridRotation: number;
+  bgBlurPx: number;
+  bgSaturation: number;
+  borderStyle: ThemeBorderStyle;
+  compactDensity: boolean;
 }
+
+export const THEME_V21_MEDIA_DEFAULTS = {
+  seasonalEffect: "none" as ThemeSeasonalEffect,
+  bgMediaType: "none" as ThemeBgMediaType,
+  bgMediaSrc: null as string | null,
+  bgMediaOpacity: 0.35,
+  bgGifSpeed: 1,
+  bgImageMode: "cover" as ThemeBgImageMode,
+  bgGridColumns: 4,
+  bgGridGap: 16,
+  bgGridScale: 1,
+  bgGridRotation: 0,
+  bgBlurPx: 0,
+  bgSaturation: 100,
+  borderStyle: "subtle" as ThemeBorderStyle,
+  compactDensity: false,
+};
 
 export const THEME_PRESETS: ThemeConfig[] = [
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "deep-space",
     name: "Deep Space",
     surfaceMode: "liquid-glass",
@@ -35,6 +71,26 @@ export const THEME_PRESETS: ThemeConfig[] = [
     cornerRadius: 16,
   },
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
+    id: "jolly-luair",
+    name: "Jolly Luair",
+    surfaceMode: "liquid-glass",
+    background: "#08140d",
+    surface: "#122419",
+    text: "#fff7ed",
+    mutedText: "#b6d4be",
+    accent: "#ef4444",
+    highlight: "#22c55e",
+    blurPx: 22,
+    glassOpacity: 0.78,
+    borderRefraction: 84,
+    dynamicLighting: true,
+    cornerRadius: 16,
+    seasonalEffect: "jolly-christmas",
+    borderStyle: "glow",
+  },
+  {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "cyberpunk-neon",
     name: "Cyberpunk Neon",
     surfaceMode: "liquid-glass",
@@ -51,6 +107,7 @@ export const THEME_PRESETS: ThemeConfig[] = [
     cornerRadius: 10,
   },
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "obsidian-dark",
     name: "Obsidian Dark",
     surfaceMode: "solid-minimal",
@@ -67,6 +124,7 @@ export const THEME_PRESETS: ThemeConfig[] = [
     cornerRadius: 12,
   },
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "arctic-frost",
     name: "Arctic Frost",
     surfaceMode: "liquid-glass",
@@ -83,6 +141,7 @@ export const THEME_PRESETS: ThemeConfig[] = [
     cornerRadius: 18,
   },
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "solar-gold",
     name: "Solar Gold",
     surfaceMode: "liquid-glass",
@@ -99,6 +158,7 @@ export const THEME_PRESETS: ThemeConfig[] = [
     cornerRadius: 14,
   },
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "emerald-matrix",
     name: "Emerald Matrix",
     surfaceMode: "solid-minimal",
@@ -115,6 +175,7 @@ export const THEME_PRESETS: ThemeConfig[] = [
     cornerRadius: 8,
   },
   {
+    ...THEME_V21_MEDIA_DEFAULTS,
     id: "crimson-pulse",
     name: "Crimson Pulse",
     surfaceMode: "liquid-glass",
@@ -208,6 +269,9 @@ export function applyThemeToDocument(theme: ThemeConfig): void {
     String(Math.min(1, Math.max(0, theme.borderRefraction / 100))),
   );
   root.style.setProperty("--radius", `${theme.cornerRadius}px`);
+  root.dataset.borderStyle = theme.borderStyle ?? "subtle";
+  root.dataset.compactDensity = theme.compactDensity ? "true" : "false";
+  root.dataset.seasonalEffect = theme.seasonalEffect ?? "none";
 
   root.style.setProperty(
     "--surface-subtle",

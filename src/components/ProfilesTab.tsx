@@ -16,15 +16,28 @@ import { MakeWithAiBar } from "./MakeWithAiBar";
 import { PanelCard } from "./UiPrimitives";
 import {
   encodeCrosshairCode,
+  encodeLoadoutCode,
   exportCrosshairJson,
+  exportLoadoutJson,
   importCrosshairInput,
+  importLoadoutInput,
 } from "../lib/crosshairCodec";
-import type { CrosshairConfig, CrosshairProfile, LuairState } from "../types/crosshair";
+import {
+  MAX_LOADOUTS,
+  MAX_PRESETS_PER_LOADOUT,
+  type CrosshairConfig,
+  type CrosshairLoadout,
+  type CrosshairProfile,
+  type LuairState,
+} from "../types/crosshair";
 import type { ThemeSurfaceMode } from "../types/themes";
 
 interface ProfilesTabProps {
   profiles: CrosshairProfile[];
   activeProfileId: string | null;
+  loadouts: CrosshairLoadout[];
+  activeLoadoutId: string | null;
+  loadoutCycleHotkey: string | null;
   currentCrosshair: CrosshairConfig;
   enableProfileHotkeys: boolean;
   recordingProfileId: string | null;
@@ -40,6 +53,12 @@ interface ProfilesTabProps {
   onManualBind: (profileId: string, hotkey: string | null) => void;
   onImportCrosshair: (config: CrosshairConfig) => void;
   onImportAsProfile: (config: CrosshairConfig, name: string) => void;
+  onSelectLoadout: (id: string) => void;
+  onAddLoadout: (name: string) => void;
+  onRenameLoadout: (id: string, name: string) => void;
+  onDeleteLoadout: (id: string) => void;
+  onBindLoadoutHotkey: (id: string, hotkey: string | null) => void;
+  onImportLoadout: (loadout: CrosshairLoadout) => void;
   onAiApplied: (nextState: LuairState) => void;
 }
 
@@ -54,6 +73,9 @@ const MOUSE_QUICK_BINDS = [
 export function ProfilesTab({
   profiles,
   activeProfileId,
+  loadouts,
+  activeLoadoutId,
+  loadoutCycleHotkey,
   currentCrosshair,
   enableProfileHotkeys,
   recordingProfileId,
@@ -69,9 +91,18 @@ export function ProfilesTab({
   onManualBind,
   onImportCrosshair,
   onImportAsProfile,
+  onSelectLoadout,
+  onAddLoadout,
+  onRenameLoadout,
+  onDeleteLoadout,
+  onBindLoadoutHotkey,
+  onImportLoadout,
   onAiApplied,
 }: ProfilesTabProps) {
   const [newProfileName, setNewProfileName] = useState("");
+  const [newLoadoutName, setNewLoadoutName] = useState("");
+  const [loadoutImportText, setLoadoutImportText] = useState("");
+  const [showLoadoutTransfer, setShowLoadoutTransfer] = useState(false);
   const [importText, setImportText] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -79,12 +110,56 @@ export function ProfilesTab({
     msg: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const loadoutFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
+  const activeLoadout = loadouts.find((l) => l.id === activeLoadoutId) ?? loadouts[0];
   const currentShareCode = encodeCrosshairCode(
     currentCrosshair,
     activeProfile?.name,
   );
+  const activeLoadoutCode = activeLoadout ? encodeLoadoutCode(activeLoadout) : "";
+
+  const handleDownloadLoadoutJson = () => {
+    if (!activeLoadout) return;
+    const payload = exportLoadoutJson(activeLoadout);
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    const slug = activeLoadout.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "loadout";
+    anchor.download = `${slug}.luair-loadout.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportLoadoutSubmit = (raw = loadoutImportText) => {
+    const res = importLoadoutInput(raw);
+    if (!res.ok) {
+      setFeedback({ kind: "err", msg: res.error });
+      return;
+    }
+    onImportLoadout(res.loadout);
+    setLoadoutImportText("");
+    setShowLoadoutTransfer(false);
+    setFeedback({
+      kind: "ok",
+      msg: `Imported loadout "${res.loadout.name}" (${res.loadout.profiles.length} presets).`,
+    });
+  };
+
+  const handleLoadoutFileLoad = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      if (typeof ev.target?.result === "string") {
+        handleImportLoadoutSubmit(ev.target.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
 
   const handleAdd = () => {
     onAddProfile(newProfileName);
@@ -177,6 +252,221 @@ export function ProfilesTab({
         ]}
         onApplied={onAiApplied}
       />
+
+      {/* Crosshair Loadouts (Up to 5 loadouts x 10 presets) */}
+      <PanelCard surfaceMode={surfaceMode} className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[11px] font-bold tracking-wider text-[var(--accent)] uppercase">
+              Crosshair Loadouts ({loadouts.length} / {MAX_LOADOUTS})
+            </h2>
+            <p className="mt-0.5 text-[10px] text-[var(--muted-text)]">
+              Up to {MAX_LOADOUTS} loadouts · {MAX_PRESETS_PER_LOADOUT} presets each · Cycle Key:{" "}
+              <span className="font-mono font-bold text-[var(--text-color)]">
+                {loadoutCycleHotkey ?? "Unbound"}
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowLoadoutTransfer((prev) => !prev)}
+            style={{
+              backgroundColor: "var(--surface-input)",
+              borderColor: "var(--border-subtle)",
+            }}
+            className="rounded-lg border px-2.5 py-1 text-[10px] font-bold transition hover:border-[var(--accent)]"
+          >
+            {showLoadoutTransfer ? "Hide Loadout Transfer" : "Export / Import Loadout"}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {loadouts.map((l, idx) => {
+            const active = l.id === activeLoadout?.id;
+            return (
+              <div
+                key={l.id}
+                style={{
+                  borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                  backgroundColor: active ? "rgba(var(--accent-rgb), 0.16)" : "var(--surface-input)",
+                }}
+                className="flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectLoadout(l.id)}
+                  className="flex items-center gap-1.5 text-left text-[11px] font-bold"
+                >
+                  <span className="font-mono text-[10px] opacity-60">L{idx + 1}</span>
+                  <span>{l.name}</span>
+                  <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[9px] text-[var(--muted-text)]">
+                    {l.profiles.length}/{MAX_PRESETS_PER_LOADOUT}
+                  </span>
+                  {l.hotkey && (
+                    <span className="rounded bg-[var(--accent)] px-1 py-0.5 font-mono text-[9px] text-[var(--accent-fg)]">
+                      {l.hotkey}
+                    </span>
+                  )}
+                </button>
+                {loadouts.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteLoadout(l.id)}
+                    title="Delete Loadout"
+                    className="rounded p-0.5 text-rose-400/75 transition hover:bg-rose-500/20 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          {activeLoadout && (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={activeLoadout.name}
+                onChange={(e) => onRenameLoadout(activeLoadout.id, e.target.value)}
+                aria-label="Active Loadout Name"
+                style={{
+                  backgroundColor: "var(--surface-input)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-color)",
+                }}
+                className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-[var(--accent)]"
+              />
+              <select
+                value={activeLoadout.hotkey ?? ""}
+                onChange={(e) =>
+                  onBindLoadoutHotkey(activeLoadout.id, e.target.value || null)
+                }
+                aria-label="Loadout Hotkey"
+                style={{
+                  backgroundColor: "var(--surface-input)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-color)",
+                }}
+                className="rounded-lg border px-2 py-1.5 font-mono text-[11px] outline-none focus:border-[var(--accent)]"
+              >
+                <option value="">No Hotkey</option>
+                {["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Alt+1", "Alt+2", "Alt+3"].map(
+                  (hk) => (
+                    <option key={hk} value={hk}>
+                      {hk}
+                    </option>
+                  ),
+                )}
+              </select>
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newLoadoutName}
+              onChange={(e) => setNewLoadoutName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && loadouts.length < MAX_LOADOUTS) {
+                  onAddLoadout(newLoadoutName);
+                  setNewLoadoutName("");
+                }
+              }}
+              placeholder="New loadout (e.g., Valorant, CS2)..."
+              style={{
+                backgroundColor: "var(--surface-input)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-color)",
+              }}
+              className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="button"
+              disabled={loadouts.length >= MAX_LOADOUTS}
+              onClick={() => {
+                onAddLoadout(newLoadoutName);
+                setNewLoadoutName("");
+              }}
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Loadout
+            </button>
+          </div>
+        </div>
+
+        {showLoadoutTransfer && activeLoadout && (
+          <div
+            style={{ borderColor: "var(--border-subtle)" }}
+            className="space-y-2 border-t pt-3"
+          >
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopy(activeLoadoutCode, "loadout-code")}
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-fg)]"
+              >
+                {copiedId === "loadout-code" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedId === "loadout-code" ? "Copied Loadout Code!" : "Copy LUAIR-LO1: Code"}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadLoadoutJson}
+                style={{
+                  backgroundColor: "var(--surface-input)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-semibold"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export .luair-loadout.json
+              </button>
+              <input
+                ref={loadoutFileInputRef}
+                type="file"
+                accept=".json,.luair,.txt"
+                onChange={handleLoadoutFileLoad}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => loadoutFileInputRef.current?.click()}
+                style={{
+                  backgroundColor: "var(--surface-input)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-semibold"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                Load Loadout File
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={loadoutImportText}
+                onChange={(e) => setLoadoutImportText(e.target.value)}
+                placeholder="Paste LUAIR-LO1:... loadout code or JSON to import whole loadout..."
+                style={{
+                  backgroundColor: "var(--surface-input)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-color)",
+                }}
+                className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => handleImportLoadoutSubmit()}
+                className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-fg)]"
+              >
+                Import Loadout
+              </button>
+            </div>
+          </div>
+        )}
+      </PanelCard>
 
       {/* Global Non-Blocking Pass-Through Banner */}
       <PanelCard

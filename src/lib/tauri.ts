@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import {
   DEFAULT_AUTH_SESSION,
   type AccountProfile,
@@ -15,11 +15,15 @@ import type {
 } from "../types/ai";
 import {
   DEFAULT_LUAIR_STATE,
+  MAX_LOADOUTS,
+  MAX_PRESETS_PER_LOADOUT,
   parseCrosshairConfig,
   type CloakStatus,
+  type CrosshairLoadout,
   type LuairState,
+  type UiMenuLayoutMode,
 } from "../types/crosshair";
-import type { ThemeConfig } from "../types/themes";
+import { THEME_PRESETS, type ThemeConfig } from "../types/themes";
 import type {
   PlatformBuildInfo,
   UpdateCheckResult,
@@ -101,15 +105,47 @@ export function getWindowMode(): WindowMode {
 }
 
 function hydrateState(parsed: Partial<LuairState>): LuairState {
-  const profiles = Array.isArray(parsed.profiles)
-    ? parsed.profiles.map((p) => ({
-        ...p,
-        config: parseCrosshairConfig(p.config),
-      }))
-    : DEFAULT_LUAIR_STATE.profiles.map((p) => ({
-        ...p,
-        config: { ...p.config },
-      }));
+  const profiles = (
+    Array.isArray(parsed.profiles) && parsed.profiles.length > 0
+      ? parsed.profiles
+      : DEFAULT_LUAIR_STATE.profiles
+  )
+    .slice(0, MAX_PRESETS_PER_LOADOUT)
+    .map((p) => ({
+      ...p,
+      config: parseCrosshairConfig(p.config),
+    }));
+
+  const rawLoadouts = Array.isArray(parsed.loadouts) ? parsed.loadouts : [];
+  const loadouts: CrosshairLoadout[] =
+    rawLoadouts.length > 0
+      ? rawLoadouts.slice(0, MAX_LOADOUTS).map((l, idx) => ({
+          id: l.id || `loadout-${idx + 1}`,
+          name: l.name || `Loadout ${idx + 1}`,
+          hotkey: l.hotkey ?? null,
+          profiles: (Array.isArray(l.profiles) && l.profiles.length > 0 ? l.profiles : profiles)
+            .slice(0, MAX_PRESETS_PER_LOADOUT)
+            .map((p) => ({
+              ...p,
+              config: parseCrosshairConfig(p.config),
+            })),
+        }))
+      : [
+          {
+            id: "loadout-1",
+            name: "Default Loadout",
+            hotkey: "Ctrl+1",
+            profiles: profiles.map((p) => ({ ...p, config: { ...p.config } })),
+          },
+        ];
+
+  const activeLoadoutId = loadouts.some((l) => l.id === parsed.activeLoadoutId)
+    ? (parsed.activeLoadoutId ?? loadouts[0].id)
+    : loadouts[0].id;
+
+  const customThemes = Array.isArray(parsed.ui?.customThemes)
+    ? parsed.ui.customThemes.map((t) => normalizeThemeConfig(t))
+    : [];
 
   return {
     ...DEFAULT_LUAIR_STATE,
@@ -118,9 +154,17 @@ function hydrateState(parsed: Partial<LuairState>): LuairState {
     ui: {
       ...DEFAULT_LUAIR_STATE.ui,
       ...parsed.ui,
+      menuLayout: parsed.ui?.menuLayout === "minimal" ? "minimal" : "classic",
+      loadoutCycleHotkey:
+        parsed.ui?.loadoutCycleHotkey !== undefined
+          ? parsed.ui.loadoutCycleHotkey
+          : DEFAULT_LUAIR_STATE.ui.loadoutCycleHotkey,
       theme: normalizeThemeConfig(parsed.ui?.theme),
+      customThemes,
     },
     profiles,
+    loadouts,
+    activeLoadoutId,
   };
 }
 
@@ -222,6 +266,45 @@ export async function selectProfile(profileId: string): Promise<LuairState> {
     return next;
   }
   return invoke<LuairState>("select_profile", { profileId });
+}
+
+export async function selectLoadout(loadoutId: string): Promise<LuairState> {
+  if (!isTauriRuntime()) {
+    const current = hydrateState(readBrowserState());
+    const idx = current.loadouts.findIndex((l) => l.id === loadoutId);
+    if (idx === -1) return current;
+    const syncedLoadouts = current.loadouts.map((l) =>
+      l.id === current.activeLoadoutId
+        ? { ...l, profiles: current.profiles.map((p) => ({ ...p, config: { ...p.config } })) }
+        : l,
+    );
+    const chosen = syncedLoadouts[idx];
+    const nextProfiles = chosen.profiles.map((p) => ({ ...p, config: { ...p.config } }));
+    const activeProfile = nextProfiles[0] ?? current.profiles[0];
+    const next: LuairState = {
+      ...current,
+      loadouts: syncedLoadouts,
+      activeLoadoutId: chosen.id,
+      profiles: nextProfiles,
+      activeProfileId: activeProfile?.id ?? null,
+      crosshair: activeProfile ? { ...activeProfile.config } : current.crosshair,
+    };
+    writeBrowserState(next);
+    window.dispatchEvent(new CustomEvent("luair-browser-state", { detail: next }));
+    return next;
+  }
+  return invoke<LuairState>("select_loadout", { loadoutId });
+}
+
+export async function cycleLoadout(): Promise<LuairState> {
+  if (!isTauriRuntime()) {
+    const current = hydrateState(readBrowserState());
+    if (current.loadouts.length <= 1) return current;
+    const curIdx = current.loadouts.findIndex((l) => l.id === current.activeLoadoutId);
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % current.loadouts.length : 0;
+    return selectLoadout(current.loadouts[nextIdx].id);
+  }
+  return invoke<LuairState>("cycle_loadout");
 }
 
 export async function getAuthSession(): Promise<AuthSession> {
@@ -501,6 +584,25 @@ export async function setHotkeyRecording(recording: boolean): Promise<void> {
   await invoke("set_hotkey_recording", { recording });
 }
 
+export async function setMenuWindowLayoutSize(layout: UiMenuLayoutMode): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const win = getCurrentWindow();
+  if (await win.isMaximized()) return;
+  const size = layout === "minimal" ? new LogicalSize(430, 680) : new LogicalSize(980, 650);
+  await win.setSize(size);
+}
+
+export async function onLoadoutSwitched(
+  callback: (loadoutId: string) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<string>("luair://loadout-switched", (event) => {
+    callback(event.payload);
+  });
+}
+
 export async function onStateUpdated(
   callback: (state: LuairState) => void,
 ): Promise<() => void> {
@@ -659,6 +761,22 @@ function browserAiPreviewCrosshair(current: LuairState, prompt: string): AiApply
 
 function browserAiPreviewTheme(current: LuairState, prompt: string): AiApplyResult {
   const lower = prompt.toLowerCase();
+  const jolly = THEME_PRESETS.find((t) => t.id === "jolly-luair");
+  if ((lower.includes("jolly") || lower.includes("christmas") || lower.includes("snow")) && jolly) {
+    const nextTheme = { ...jolly };
+    const nextState: LuairState = {
+      ...current,
+      ui: { ...current.ui, theme: nextTheme, uiTheme: nextTheme.name, uiAccent: nextTheme.accent },
+    };
+    writeBrowserState(nextState);
+    window.dispatchEvent(new CustomEvent("luair-browser-state", { detail: nextState }));
+    return {
+      summary: `Applied ${nextTheme.name} (falling snow + Christmas trees).`,
+      engineUsed: "Browser Preview Fallback",
+      boundHotkey: null,
+      state: nextState,
+    };
+  }
   const nextTheme = { ...current.ui.theme, id: "ai-custom", name: "AI Studio Theme" };
   if (lower.includes("solid") || lower.includes("minimal")) {
     nextTheme.surfaceMode = "solid-minimal";
@@ -819,8 +937,8 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     return {
       available: false,
-      currentVersion: "2.0.4",
-      latestVersion: "2.0.4",
+      currentVersion: "2.1.0",
+      latestVersion: "2.1.0",
       releaseNotes: null,
       releaseDate: null,
       releaseUrl: "https://github.com/confusionszn/luair/releases",
@@ -843,7 +961,7 @@ export async function downloadAndInstallUpdate(): Promise<void> {
 export async function getPlatformInfo(): Promise<PlatformBuildInfo> {
   if (!isTauriRuntime()) {
     return {
-      appVersion: "2.0.4",
+      appVersion: "2.1.0",
       os: "browser-preview",
       arch: "wasm-web",
       targetTriple: "browser-preview",

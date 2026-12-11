@@ -391,7 +391,8 @@ impl LocalVault {
 
         let email = decrypt_text(&self.key, &email_enc)?;
         let state_json = decrypt_text(&self.key, &state_enc)?;
-        let state: LuairState = serde_json::from_str(&state_json).unwrap_or_default();
+        let mut state: LuairState = serde_json::from_str(&state_json).unwrap_or_default();
+        state.normalize_loadouts();
         let ts = now_epoch();
 
         self.conn
@@ -465,7 +466,8 @@ impl LocalVault {
 
         let email = decrypt_text(&self.key, &email_enc).ok()?;
         let state_json = decrypt_text(&self.key, &state_enc).ok()?;
-        let state: LuairState = serde_json::from_str(&state_json).unwrap_or_default();
+        let mut state: LuairState = serde_json::from_str(&state_json).unwrap_or_default();
+        state.normalize_loadouts();
 
         Some((
             AccountProfile {
@@ -637,8 +639,9 @@ pub fn complete_onboarding(
         let mut guard = app_state.state.lock().map_err(|e| e.to_string())?;
         if let Some(pid) = starter_profile_id {
             if let Some(profile) = guard.profiles.iter().find(|p| p.id == pid).cloned() {
-                guard.crosshair = profile.config;
+            guard.crosshair = profile.config;
                 guard.active_profile_id = Some(profile.id);
+                guard.sync_profiles_into_active_loadout();
             }
         }
         if let Some(t) = theme {

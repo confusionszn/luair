@@ -82,6 +82,7 @@ export function CrosshairTab({
   const [spreadSim, setSpreadSim] = useState<SpreadSimMode>("off");
   const [holdFiring, setHoldFiring] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [mediaPasteInput, setMediaPasteInput] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleImageUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -95,6 +96,20 @@ export function CrosshairTab({
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const applyPastedMediaUrl = (raw = mediaPasteInput) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (
+      trimmed.startsWith("data:image/") ||
+      trimmed.startsWith("http://") ||
+      trimmed.startsWith("https://")
+    ) {
+      onUpdate("imgSrc", trimmed);
+      setMediaPasteInput("");
+    }
   };
 
   const handleCopyCode = async () => {
@@ -253,24 +268,49 @@ export function CrosshairTab({
             <h2 className="text-[11px] font-bold tracking-wider text-[var(--accent)] uppercase">
               Geometry & Center Offset
             </h2>
-            {(crosshair.offsetX !== 0 || crosshair.offsetY !== 0) && (
-              <button
-                type="button"
-                onClick={() => {
-                  onUpdate("offsetX", 0);
-                  onUpdate("offsetY", 0);
-                }}
-                style={{
-                  backgroundColor: "var(--surface-input)",
-                  borderColor: "var(--border-subtle)",
-                }}
-                className="flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition hover:border-[var(--accent)]"
-              >
-                <Crosshair className="h-3 w-3" />
-                Center (0,0)
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {(crosshair.scale ?? 1) !== 1 && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate("scale", 1)}
+                  style={{
+                    backgroundColor: "var(--surface-input)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  className="rounded-md border px-2 py-0.5 text-[10px] font-semibold transition hover:border-[var(--accent)]"
+                >
+                  100% Scale
+                </button>
+              )}
+              {(crosshair.offsetX !== 0 || crosshair.offsetY !== 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdate("offsetX", 0);
+                    onUpdate("offsetY", 0);
+                  }}
+                  style={{
+                    backgroundColor: "var(--surface-input)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  className="flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition hover:border-[var(--accent)]"
+                >
+                  <Crosshair className="h-3 w-3" />
+                  Center (0,0)
+                </button>
+              )}
+            </div>
           </div>
+
+          <SliderRow
+            label="Overall Scale"
+            value={Math.round((crosshair.scale ?? 1) * 100)}
+            unit="%"
+            min={25}
+            max={300}
+            step={5}
+            onChange={(v) => onUpdate("scale", Number((v / 100).toFixed(2)))}
+          />
 
           <SliderRow
             label="Length"
@@ -570,7 +610,7 @@ export function CrosshairTab({
 
         <PanelCard surfaceMode={surfaceMode} className="space-y-3.5 p-4">
           <h2 className="text-[11px] font-bold tracking-wider text-[var(--accent)] uppercase">
-            Firing Spread, Motion & Custom Image
+            Firing Spread, Motion & Animated GIF / Image
           </h2>
 
           <ToggleChip
@@ -622,7 +662,7 @@ export function CrosshairTab({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".png,.jpg,.jpeg,.svg,.webp"
+                accept=".gif,.png,.jpg,.jpeg,.svg,.webp"
                 onChange={handleImageUpload}
                 className="hidden"
               />
@@ -636,19 +676,71 @@ export function CrosshairTab({
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold transition hover:border-[var(--accent)]"
               >
                 <Upload className="h-3.5 w-3.5 text-[var(--accent)]" />
-                {crosshair.imgSrc ? "Replace Custom Image" : "Upload Custom Image"}
+                {crosshair.imgSrc ? "Replace Image / Animated GIF" : "Upload Image or Animated GIF"}
               </button>
               {crosshair.imgSrc && (
                 <button
                   type="button"
                   onClick={() => onUpdate("imgSrc", null)}
                   className="rounded-lg border border-red-500/30 bg-red-500/15 px-3 py-2 text-red-400 transition hover:bg-red-500/25"
-                  title="Clear Custom Image"
+                  title="Clear Custom Image / GIF"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={mediaPasteInput}
+                onChange={(e) => setMediaPasteInput(e.target.value)}
+                onPaste={(e) => {
+                  const fileItem = Array.from(e.clipboardData.items).find((item) =>
+                    item.type.startsWith("image/"),
+                  );
+                  const file = fileItem?.getAsFile();
+                  if (file) {
+                    e.preventDefault();
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                      if (typeof ev.target?.result === "string") {
+                        onUpdate("imgSrc", ev.target.result);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                    return;
+                  }
+                  const pastedText = e.clipboardData.getData("text");
+                  if (
+                    pastedText.startsWith("http://") ||
+                    pastedText.startsWith("https://") ||
+                    pastedText.startsWith("data:image/")
+                  ) {
+                    e.preventDefault();
+                    onUpdate("imgSrc", pastedText.trim());
+                  }
+                }}
+                placeholder="Paste GIF/image from clipboard (Ctrl+V) or image/GIF URL..."
+                style={{
+                  backgroundColor: "var(--surface-input)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-color)",
+                }}
+                className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-[11px] outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => applyPastedMediaUrl()}
+                disabled={!mediaPasteInput.trim()}
+                className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-bold text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-40"
+              >
+                Apply
+              </button>
+            </div>
+            <p className="text-[10px] text-[var(--muted-text)]">
+              Animated GIFs play live in 60fps on the overlay; use Overall Scale or Length to resize.
+            </p>
 
             <label className="flex cursor-pointer items-center gap-2 pt-1 text-[11px] font-semibold text-rose-400">
               <input

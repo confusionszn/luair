@@ -6,6 +6,7 @@ export type CrosshairColorMode = "solid" | "gradient" | "rainbow";
 export interface CrosshairConfig {
   color: string;
   outline: boolean;
+  scale: number;
   outlineColor: string;
   outlineThickness: number;
   length: number;
@@ -51,6 +52,7 @@ export interface NumericRange {
 }
 
 export const CROSSHAIR_RANGES: Record<
+  | "scale"
   | "outlineThickness"
   | "length"
   | "thickness"
@@ -70,6 +72,7 @@ export const CROSSHAIR_RANGES: Record<
   | "rainbowSpeed",
   NumericRange
 > = {
+  scale: { min: 0.25, max: 3, step: 0.05 },
   outlineThickness: { min: 0, max: 8, step: 1 },
   length: { min: 0, max: 60, step: 1 },
   thickness: { min: 1, max: 24, step: 1 },
@@ -92,16 +95,23 @@ export const CROSSHAIR_RANGES: Record<
 export type UiWindowStyle = "glass" | "solid" | "neon";
 export type UiButtonStyle = "modern" | "classic" | "pill";
 export type UiLayoutMode = "split" | "og-right" | "og-left";
+export type UiMenuLayoutMode = "classic" | "minimal";
+
+export const MAX_LOADOUTS = 5;
+export const MAX_PRESETS_PER_LOADOUT = 10;
 
 export interface UiConfig {
   uiTheme: string;
   uiWindow: UiWindowStyle;
   uiButton: UiButtonStyle;
   uiLayout: UiLayoutMode;
+  menuLayout: UiMenuLayoutMode;
   uiAccent: string;
   theme: ThemeConfig;
+  customThemes: ThemeConfig[];
   hotkey: string;
   adsHotkey: string | null;
+  loadoutCycleHotkey: string | null;
   enableProfileHotkeys: boolean;
   streamproof: boolean;
   cloakMenu: boolean;
@@ -114,11 +124,20 @@ export interface CrosshairProfile {
   config: CrosshairConfig;
 }
 
+export interface CrosshairLoadout {
+  id: string;
+  name: string;
+  hotkey: string | null;
+  profiles: CrosshairProfile[];
+}
+
 export interface LuairState {
   crosshair: CrosshairConfig;
   ui: UiConfig;
   profiles: CrosshairProfile[];
   activeProfileId: string | null;
+  loadouts: CrosshairLoadout[];
+  activeLoadoutId: string | null;
 }
 
 export interface CloakStatus {
@@ -133,6 +152,7 @@ export interface CloakStatus {
 export const DEFAULT_CROSSHAIR_CONFIG: CrosshairConfig = {
   color: "#06b6d4",
   outline: true,
+  scale: 1,
   outlineColor: "#000000",
   outlineThickness: 1,
   length: 10,
@@ -176,10 +196,13 @@ export const DEFAULT_UI_CONFIG: UiConfig = {
   uiWindow: "glass",
   uiButton: "modern",
   uiLayout: "split",
+  menuLayout: "classic",
   uiAccent: DEFAULT_THEME_CONFIG.accent,
   theme: { ...DEFAULT_THEME_CONFIG },
+  customThemes: [],
   hotkey: "F10",
   adsHotkey: "Alt+X",
+  loadoutCycleHotkey: "Alt+L",
   enableProfileHotkeys: true,
   streamproof: false,
   cloakMenu: true,
@@ -246,11 +269,25 @@ export const DEFAULT_PROFILES: CrosshairProfile[] = [
   },
 ];
 
+export const DEFAULT_LOADOUTS: CrosshairLoadout[] = [
+  {
+    id: "loadout-1",
+    name: "Default Loadout",
+    hotkey: "Ctrl+1",
+    profiles: DEFAULT_PROFILES.map((p) => ({ ...p, config: { ...p.config } })),
+  },
+];
+
 export const DEFAULT_LUAIR_STATE: LuairState = {
   crosshair: { ...DEFAULT_CROSSHAIR_CONFIG },
-  ui: { ...DEFAULT_UI_CONFIG, theme: { ...DEFAULT_THEME_CONFIG } },
+  ui: { ...DEFAULT_UI_CONFIG, theme: { ...DEFAULT_THEME_CONFIG }, customThemes: [] },
   profiles: DEFAULT_PROFILES.map((p) => ({ ...p, config: { ...p.config } })),
   activeProfileId: "slot-1",
+  loadouts: DEFAULT_LOADOUTS.map((l) => ({
+    ...l,
+    profiles: l.profiles.map((p) => ({ ...p, config: { ...p.config } })),
+  })),
+  activeLoadoutId: "loadout-1",
 };
 
 function clampRange(value: unknown, fallback: number, range: NumericRange): number {
@@ -320,6 +357,11 @@ export function parseCrosshairConfig(raw: unknown): CrosshairConfig {
   return {
     color: readColorString(source.color, DEFAULT_CROSSHAIR_CONFIG.color),
     outline: readBoolean(source.outline, DEFAULT_CROSSHAIR_CONFIG.outline),
+    scale: clampRange(
+      source.scale,
+      DEFAULT_CROSSHAIR_CONFIG.scale,
+      CROSSHAIR_RANGES.scale,
+    ),
     outlineColor: readColorString(
       source.outlineColor,
       DEFAULT_CROSSHAIR_CONFIG.outlineColor,

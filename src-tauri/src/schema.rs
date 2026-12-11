@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 
+pub const MAX_LOADOUTS: usize = 5;
+pub const MAX_PRESETS_PER_LOADOUT: usize = 10;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CrosshairConfig {
+    pub scale: f32,
     pub color: String,
     pub outline: bool,
     pub outline_color: String,
@@ -46,6 +50,7 @@ pub struct CrosshairConfig {
 impl Default for CrosshairConfig {
     fn default() -> Self {
         Self {
+            scale: 1.0,
             color: "#06b6d4".to_string(),
             outline: true,
             outline_color: "#000000".to_string(),
@@ -105,6 +110,20 @@ pub struct ThemeConfig {
     pub border_refraction: u32,
     pub dynamic_lighting: bool,
     pub corner_radius: u32,
+    pub seasonal_effect: String,
+    pub bg_media_type: String,
+    pub bg_media_src: Option<String>,
+    pub bg_media_opacity: f32,
+    pub bg_gif_speed: f32,
+    pub bg_image_mode: String,
+    pub bg_grid_columns: u32,
+    pub bg_grid_gap: u32,
+    pub bg_grid_scale: f32,
+    pub bg_grid_rotation: i32,
+    pub bg_blur_px: u32,
+    pub bg_saturation: u32,
+    pub border_style: String,
+    pub compact_density: bool,
 }
 
 impl Default for ThemeConfig {
@@ -124,6 +143,20 @@ impl Default for ThemeConfig {
             border_refraction: 78,
             dynamic_lighting: true,
             corner_radius: 16,
+            seasonal_effect: "none".to_string(),
+            bg_media_type: "none".to_string(),
+            bg_media_src: None,
+            bg_media_opacity: 0.35,
+            bg_gif_speed: 1.0,
+            bg_image_mode: "cover".to_string(),
+            bg_grid_columns: 3,
+            bg_grid_gap: 8,
+            bg_grid_scale: 1.0,
+            bg_grid_rotation: 0,
+            bg_blur_px: 0,
+            bg_saturation: 100,
+            border_style: "subtle".to_string(),
+            compact_density: false,
         }
     }
 }
@@ -139,6 +172,9 @@ pub struct UiConfig {
     pub theme: ThemeConfig,
     pub hotkey: String,
     pub ads_hotkey: Option<String>,
+    pub loadout_cycle_hotkey: Option<String>,
+    pub menu_layout: String,
+    pub custom_themes: Vec<ThemeConfig>,
     pub enable_profile_hotkeys: bool,
     pub streamproof: bool,
     pub cloak_menu: bool,
@@ -155,6 +191,9 @@ impl Default for UiConfig {
             theme: ThemeConfig::default(),
             hotkey: "F10".to_string(),
             ads_hotkey: Some("Alt+X".to_string()),
+            loadout_cycle_hotkey: Some("Alt+L".to_string()),
+            menu_layout: "classic".to_string(),
+            custom_themes: Vec::new(),
             enable_profile_hotkeys: true,
             streamproof: false,
             cloak_menu: true,
@@ -171,6 +210,16 @@ pub struct CrosshairProfile {
     pub config: CrosshairConfig,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CrosshairLoadout {
+    pub id: String,
+    pub name: String,
+    pub hotkey: Option<String>,
+    pub profiles: Vec<CrosshairProfile>,
+    pub active_profile_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LuairState {
@@ -178,6 +227,8 @@ pub struct LuairState {
     pub ui: UiConfig,
     pub profiles: Vec<CrosshairProfile>,
     pub active_profile_id: Option<String>,
+    pub loadouts: Vec<CrosshairLoadout>,
+    pub active_loadout_id: Option<String>,
 }
 
 pub fn default_profiles() -> Vec<CrosshairProfile> {
@@ -243,6 +294,137 @@ pub fn default_profiles() -> Vec<CrosshairProfile> {
     ]
 }
 
+pub fn default_loadouts() -> Vec<CrosshairLoadout> {
+    vec![CrosshairLoadout {
+        id: "loadout-1".to_string(),
+        name: "Default Loadout".to_string(),
+        hotkey: None,
+        profiles: default_profiles(),
+        active_profile_id: Some("slot-1".to_string()),
+    }]
+}
+
+impl LuairState {
+    pub fn normalize_loadouts(&mut self) {
+        self.crosshair.scale = self.crosshair.scale.clamp(0.25, 3.0);
+        if self.ui.menu_layout != "minimal" {
+            self.ui.menu_layout = "classic".to_string();
+        }
+        self.profiles.truncate(MAX_PRESETS_PER_LOADOUT);
+
+        if self.loadouts.is_empty() {
+            let seeded_profiles = if self.profiles.is_empty() {
+                default_profiles()
+            } else {
+                self.profiles.clone()
+            };
+            let active_pid = self
+                .active_profile_id
+                .clone()
+                .filter(|id| seeded_profiles.iter().any(|p| p.id == *id))
+                .or_else(|| seeded_profiles.first().map(|p| p.id.clone()));
+            self.loadouts = vec![CrosshairLoadout {
+                id: "loadout-1".to_string(),
+                name: "Default Loadout".to_string(),
+                hotkey: None,
+                profiles: seeded_profiles,
+                active_profile_id: active_pid,
+            }];
+            self.active_loadout_id = Some("loadout-1".to_string());
+        }
+
+        self.loadouts.truncate(MAX_LOADOUTS);
+        for loadout in &mut self.loadouts {
+            loadout.profiles.truncate(MAX_PRESETS_PER_LOADOUT);
+            if loadout
+                .active_profile_id
+                .as_ref()
+                .is_none_or(|id| !loadout.profiles.iter().any(|p| p.id == *id))
+            {
+                loadout.active_profile_id = loadout.profiles.first().map(|p| p.id.clone());
+            }
+        }
+
+        let active_idx = self
+            .active_loadout_id
+            .as_ref()
+            .and_then(|id| self.loadouts.iter().position(|l| l.id == *id))
+            .unwrap_or(0);
+        self.active_loadout_id = Some(self.loadouts[active_idx].id.clone());
+
+        if !self.profiles.is_empty() {
+            self.loadouts[active_idx].profiles = self.profiles.clone();
+            self.loadouts[active_idx].active_profile_id = self
+                .active_profile_id
+                .clone()
+                .filter(|id| self.profiles.iter().any(|p| p.id == *id))
+                .or_else(|| self.profiles.first().map(|p| p.id.clone()));
+        } else {
+            self.profiles = self.loadouts[active_idx].profiles.clone();
+            self.active_profile_id = self.loadouts[active_idx].active_profile_id.clone();
+        }
+    }
+
+    pub fn sync_profiles_into_active_loadout(&mut self) {
+        self.profiles.truncate(MAX_PRESETS_PER_LOADOUT);
+        if self.loadouts.is_empty() {
+            self.normalize_loadouts();
+            return;
+        }
+        let active_idx = self
+            .active_loadout_id
+            .as_ref()
+            .and_then(|id| self.loadouts.iter().position(|l| l.id == *id))
+            .unwrap_or(0);
+        self.active_loadout_id = Some(self.loadouts[active_idx].id.clone());
+        self.loadouts[active_idx].profiles = self.profiles.clone();
+        self.loadouts[active_idx].active_profile_id = self.active_profile_id.clone();
+    }
+
+    pub fn activate_loadout(&mut self, loadout_id: &str) -> Result<String, String> {
+        self.sync_profiles_into_active_loadout();
+        let target_idx = self
+            .loadouts
+            .iter()
+            .position(|l| l.id == loadout_id)
+            .ok_or_else(|| format!("Loadout '{loadout_id}' not found"))?;
+        let target = &self.loadouts[target_idx];
+        self.active_loadout_id = Some(target.id.clone());
+        self.profiles = target.profiles.clone();
+        self.active_profile_id = target
+            .active_profile_id
+            .clone()
+            .filter(|id| target.profiles.iter().any(|p| p.id == *id))
+            .or_else(|| target.profiles.first().map(|p| p.id.clone()));
+        if let Some(pid) = &self.active_profile_id {
+            if let Some(p) = self.profiles.iter().find(|p| p.id == *pid) {
+                self.crosshair = p.config.clone();
+            }
+        }
+        Ok(target.name.clone())
+    }
+
+    pub fn cycle_next_loadout(&mut self) -> Result<(String, String), String> {
+        self.sync_profiles_into_active_loadout();
+        if self.loadouts.is_empty() {
+            return Err("No crosshair loadouts available.".to_string());
+        }
+        let current_idx = self
+            .active_loadout_id
+            .as_ref()
+            .and_then(|id| self.loadouts.iter().position(|l| l.id == *id))
+            .unwrap_or(0);
+        let next_idx = (current_idx + 1) % self.loadouts.len();
+        let next_id = self.loadouts[next_id_index(next_idx)].id.clone();
+        let next_name = self.activate_loadout(&next_id)?;
+        Ok((next_id, next_name))
+    }
+}
+
+fn next_id_index(i: usize) -> usize {
+    i
+}
+
 impl Default for LuairState {
     fn default() -> Self {
         Self {
@@ -250,6 +432,8 @@ impl Default for LuairState {
             ui: UiConfig::default(),
             profiles: default_profiles(),
             active_profile_id: Some("slot-1".to_string()),
+            loadouts: default_loadouts(),
+            active_loadout_id: Some("loadout-1".to_string()),
         }
     }
 }
@@ -423,5 +607,40 @@ mod tests {
         assert_eq!(parsed.opacity, 1.0);
         assert!(parsed.outline);
         assert!(parsed.show_top);
+        assert_eq!(parsed.scale, 1.0);
+    }
+
+    #[test]
+    fn loadouts_normalize_and_cycle_preserving_presets() {
+        let mut state = LuairState::default();
+        assert_eq!(state.loadouts.len(), 1);
+        assert_eq!(state.active_loadout_id.as_deref(), Some("loadout-1"));
+
+        let mut second_cfg = CrosshairConfig::default();
+        second_cfg.color = "#ef4444".to_string();
+        second_cfg.scale = 1.5;
+        state.loadouts.push(CrosshairLoadout {
+            id: "loadout-2".to_string(),
+            name: "Valorant".to_string(),
+            hotkey: Some("F8".to_string()),
+            profiles: vec![CrosshairProfile {
+                id: "val-1".to_string(),
+                name: "Vandal Dot".to_string(),
+                hotkey: Some("1".to_string()),
+                config: second_cfg.clone(),
+            }],
+            active_profile_id: Some("val-1".to_string()),
+        });
+
+        let (next_id, next_name) = state.cycle_next_loadout().expect("cycle to loadout-2");
+        assert_eq!(next_id, "loadout-2");
+        assert_eq!(next_name, "Valorant");
+        assert_eq!(state.profiles.len(), 1);
+        assert_eq!(state.crosshair.color, "#ef4444");
+        assert_eq!(state.crosshair.scale, 1.5);
+
+        let (back_id, _) = state.cycle_next_loadout().expect("cycle back to loadout-1");
+        assert_eq!(back_id, "loadout-1");
+        assert_eq!(state.profiles.len(), 4);
     }
 }

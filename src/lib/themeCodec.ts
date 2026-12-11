@@ -1,7 +1,11 @@
 import {
   DEFAULT_THEME_CONFIG,
   isLightColor,
+  type ThemeBgImageMode,
+  type ThemeBgMediaType,
+  type ThemeBorderStyle,
   type ThemeConfig,
+  type ThemeSeasonalEffect,
   type ThemeSurfaceMode,
 } from "../types/themes";
 
@@ -40,6 +44,25 @@ function normalizeSurfaceMode(value: unknown, fallback: ThemeSurfaceMode): Theme
     return value;
   }
   return fallback;
+}
+
+function normalizeSeasonalEffect(
+  value: unknown,
+  fallback: ThemeSeasonalEffect,
+): ThemeSeasonalEffect {
+  return value === "jolly-christmas" || value === "none" ? value : fallback;
+}
+
+function normalizeBgMediaType(value: unknown, fallback: ThemeBgMediaType): ThemeBgMediaType {
+  return value === "image" || value === "gif" || value === "none" ? value : fallback;
+}
+
+function normalizeBgImageMode(value: unknown, fallback: ThemeBgImageMode): ThemeBgImageMode {
+  return value === "cover" || value === "contain" || value === "grid" ? value : fallback;
+}
+
+function normalizeBorderStyle(value: unknown, fallback: ThemeBorderStyle): ThemeBorderStyle {
+  return value === "subtle" || value === "glow" || value === "sharp" ? value : fallback;
 }
 
 export function normalizeThemeConfig(raw: unknown): ThemeConfig {
@@ -84,6 +107,41 @@ export function normalizeThemeConfig(raw: unknown): ThemeConfig {
     cornerRadius: Math.round(
       clampNumber(src.cornerRadius, DEFAULT_THEME_CONFIG.cornerRadius, 0, 24),
     ),
+    seasonalEffect: normalizeSeasonalEffect(
+      src.seasonalEffect,
+      DEFAULT_THEME_CONFIG.seasonalEffect,
+    ),
+    bgMediaType: normalizeBgMediaType(src.bgMediaType, DEFAULT_THEME_CONFIG.bgMediaType),
+    bgMediaSrc:
+      typeof src.bgMediaSrc === "string" && src.bgMediaSrc.trim().length > 0
+        ? src.bgMediaSrc.trim()
+        : null,
+    bgMediaOpacity: Number(
+      clampNumber(src.bgMediaOpacity, DEFAULT_THEME_CONFIG.bgMediaOpacity, 0, 1).toFixed(2),
+    ),
+    bgGifSpeed: Number(
+      clampNumber(src.bgGifSpeed, DEFAULT_THEME_CONFIG.bgGifSpeed, 0.25, 3).toFixed(2),
+    ),
+    bgImageMode: normalizeBgImageMode(src.bgImageMode, DEFAULT_THEME_CONFIG.bgImageMode),
+    bgGridColumns: Math.round(
+      clampNumber(src.bgGridColumns, DEFAULT_THEME_CONFIG.bgGridColumns, 2, 8),
+    ),
+    bgGridGap: Math.round(clampNumber(src.bgGridGap, DEFAULT_THEME_CONFIG.bgGridGap, 0, 64)),
+    bgGridScale: Number(
+      clampNumber(src.bgGridScale, DEFAULT_THEME_CONFIG.bgGridScale, 0.4, 2).toFixed(2),
+    ),
+    bgGridRotation: Math.round(
+      clampNumber(src.bgGridRotation, DEFAULT_THEME_CONFIG.bgGridRotation, -45, 45),
+    ),
+    bgBlurPx: Math.round(clampNumber(src.bgBlurPx, DEFAULT_THEME_CONFIG.bgBlurPx, 0, 24)),
+    bgSaturation: Math.round(
+      clampNumber(src.bgSaturation, DEFAULT_THEME_CONFIG.bgSaturation, 0, 200),
+    ),
+    borderStyle: normalizeBorderStyle(src.borderStyle, DEFAULT_THEME_CONFIG.borderStyle),
+    compactDensity:
+      typeof src.compactDensity === "boolean"
+        ? src.compactDensity
+        : DEFAULT_THEME_CONFIG.compactDensity,
   };
 }
 

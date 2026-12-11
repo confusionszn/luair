@@ -4,10 +4,12 @@ import {
   Copy,
   Database,
   DownloadCloud,
+  ExternalLink,
   Globe,
   Keyboard,
   LogOut,
   Mail,
+  MessageSquare,
   Monitor,
   RefreshCw,
   Sparkles,
@@ -20,13 +22,14 @@ import type { PlatformBuildInfo, UpdateCheckResult } from "../types/updater";
 interface SettingsTabProps {
   menuHotkey: string;
   adsHotkey: string | null;
-  recordingKind: "menu" | "ads" | null;
+  loadoutCycleHotkey: string | null;
+  recordingKind: "menu" | "ads" | "loadoutCycle" | null;
   session: AuthSession;
   surfaceMode: ThemeSurfaceMode;
   updateInfo: UpdateCheckResult | null;
   checkingUpdate: boolean;
   platformInfo: PlatformBuildInfo | null;
-  onStartRecording: (kind: "menu" | "ads") => void;
+  onStartRecording: (kind: "menu" | "ads" | "loadoutCycle") => void;
   onResetOverlayBounds: () => void;
   onReplayOnboarding: () => void;
   onSignOut: () => void;
@@ -37,6 +40,7 @@ interface SettingsTabProps {
 export function SettingsTab({
   menuHotkey,
   adsHotkey,
+  loadoutCycleHotkey,
   recordingKind,
   session,
   surfaceMode,
@@ -96,7 +100,7 @@ export function SettingsTab({
             backgroundColor: "var(--surface-input)",
             borderColor: "var(--border-subtle)",
           }}
-          className="flex items-center justify-between gap-3 rounded-xl border p-3.5"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
         >
           <div>
             <div className="text-xs font-bold">Menu Visibility Hotkey</div>
@@ -127,7 +131,7 @@ export function SettingsTab({
             backgroundColor: "var(--surface-input)",
             borderColor: "var(--border-subtle)",
           }}
-          className="flex items-center justify-between gap-3 rounded-xl border p-3.5"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
         >
           <div>
             <div className="text-xs font-bold">ADS / Crosshair Toggle Hotkey</div>
@@ -150,6 +154,39 @@ export function SettingsTab({
             }`}
           >
             {recordingKind === "ads" ? "PRESS COMBO..." : (adsHotkey ?? "UNBOUND")}
+          </button>
+        </div>
+
+        <div
+          style={{
+            backgroundColor: "var(--surface-input)",
+            borderColor: "var(--border-subtle)",
+          }}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
+        >
+          <div>
+            <div className="text-xs font-bold">Cycle Crosshair Loadout Hotkey</div>
+            <div className="mt-0.5 text-[10px] text-[var(--muted-text)]">
+              Instant non-blocking keybind to rotate through your 5 Crosshair Loadouts.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onStartRecording("loadoutCycle")}
+            style={{
+              backgroundColor:
+                recordingKind === "loadoutCycle" ? "var(--accent)" : "var(--panel-color)",
+              borderColor:
+                recordingKind === "loadoutCycle" ? "var(--accent)" : "var(--border-subtle)",
+              color: recordingKind === "loadoutCycle" ? "var(--accent-fg)" : "var(--accent)",
+            }}
+            className={`min-w-[134px] rounded-lg border px-3 py-1.5 font-mono text-xs font-bold transition ${
+              recordingKind === "loadoutCycle" ? "animate-pulse" : "hover:border-[var(--accent)]"
+            }`}
+          >
+            {recordingKind === "loadoutCycle"
+              ? "PRESS COMBO..."
+              : (loadoutCycleHotkey ?? "UNBOUND")}
           </button>
         </div>
       </PanelCard>
@@ -180,7 +217,7 @@ export function SettingsTab({
               <div className="text-xs font-bold">
                 Current Version:{" "}
                 <span className="font-mono text-[var(--accent)]">
-                  v{platformInfo?.appVersion ?? updateInfo?.currentVersion ?? "2.0.4"}
+                  v{platformInfo?.appVersion ?? updateInfo?.currentVersion ?? "2.1.0"}
                 </span>
               </div>
               <div className="mt-0.5 text-[10px] text-[var(--muted-text)]">
@@ -413,6 +450,35 @@ export function SettingsTab({
             )}
             {emailCopied ? "Copied!" : "Copy Email"}
           </button>
+        </div>
+
+        <div
+          style={{
+            backgroundColor: "var(--surface-input)",
+            borderColor: "var(--border-subtle)",
+          }}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
+        >
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <MessageSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Official Luair &amp; confusionszn Discord
+            </div>
+            <div className="mt-0.5 text-[10px] text-[var(--muted-text)]">
+              Join confusionszn&apos;s community server — dedicated channels for Luair v2.1.0
+              crosshair codes, themes &amp; support.
+            </div>
+          </div>
+
+          <a
+            href="https://discord.gg/67anq5FpJ"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-[11px] font-bold text-[var(--accent-fg)] transition hover:opacity-90"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Join Discord
+          </a>
         </div>
       </PanelCard>
     </div>

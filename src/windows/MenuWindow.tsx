@@ -38,6 +38,7 @@ import {
   isMenuMaximized,
   minimizeMenu,
   onAuthUpdated,
+  onLoadoutSwitched,
   onMouseCaptured,
   onProfileSwitched,
   onStateUpdated,
@@ -46,9 +47,11 @@ import {
   quitApp,
   reopenOnboarding,
   resetOverlayBounds,
+  selectLoadout,
   selectProfile,
   setCaptureCloak,
   setHotkeyRecording,
+  setMenuWindowLayoutSize,
   signOutLocal,
   toggleMaximizeMenu,
   updateState,
@@ -62,10 +65,15 @@ import { DEFAULT_AUTH_SESSION, type AuthSession } from "../types/auth";
 import {
   DEFAULT_CROSSHAIR_CONFIG,
   DEFAULT_LUAIR_STATE,
+  DEFAULT_PROFILES,
+  MAX_LOADOUTS,
+  MAX_PRESETS_PER_LOADOUT,
   type CloakStatus,
   type CrosshairConfig,
+  type CrosshairLoadout,
   type CrosshairProfile,
   type LuairState,
+  type UiMenuLayoutMode,
 } from "../types/crosshair";
 import { applyThemeToDocument, type ThemeConfig } from "../types/themes";
 
@@ -74,8 +82,22 @@ type MenuTab = "crosshair" | "profiles" | "shield" | "theme" | "ai" | "settings"
 type RecordingTarget =
   | { kind: "menu" }
   | { kind: "ads" }
+  | { kind: "loadoutCycle" }
   | { kind: "profile"; profileId: string }
   | null;
+
+function syncProfilesToLoadouts(
+  loadouts: CrosshairLoadout[],
+  activeLoadoutId: string | null,
+  profiles: CrosshairProfile[],
+): CrosshairLoadout[] {
+  if (!activeLoadoutId) return loadouts;
+  return loadouts.map((l) =>
+    l.id === activeLoadoutId
+      ? { ...l, profiles: profiles.map((p) => ({ ...p, config: { ...p.config } })) }
+      : l,
+  );
+}
 
 function formatKeyFromEvent(e: KeyboardEvent): string | null {
   const modifierCodes = new Set([
@@ -202,6 +224,7 @@ export function MenuWindow() {
     let unlistenState: (() => void) | undefined;
     let unlistenAuth: (() => void) | undefined;
     let unlistenProfile: (() => void) | undefined;
+    let unlistenLoadout: (() => void) | undefined;
     let unlistenProgress: (() => void) | undefined;
     let unlistenTriggerCheck: (() => void) | undefined;
 
@@ -272,6 +295,16 @@ export function MenuWindow() {
       unlistenProfile = fn;
     });
 
+    void onLoadoutSwitched((loadoutId) => {
+      if (!active) return;
+      setSwitchedBanner(loadoutId);
+      window.setTimeout(() => {
+        setSwitchedBanner((cur) => (cur === loadoutId ? null : cur));
+      }, 1600);
+    }).then((fn) => {
+      unlistenLoadout = fn;
+    });
+
     void onUpdateProgress((prog) => {
       if (active) setUpdateProgress(prog);
     }).then((fn) => {
@@ -296,6 +329,7 @@ export function MenuWindow() {
       unlistenState?.();
       unlistenAuth?.();
       unlistenProfile?.();
+      unlistenLoadout?.();
       unlistenProgress?.();
       unlistenTriggerCheck?.();
     };
@@ -304,6 +338,11 @@ export function MenuWindow() {
   useEffect(() => {
     applyThemeToDocument(state.ui.theme);
   }, [state.ui.theme]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    void setMenuWindowLayoutSize(state.ui.menuLayout);
+  }, [loaded, state.ui.menuLayout]);
 
   const commitState = (updater: (prev: LuairState) => LuairState, immediate = false) => {
     setState((prev) => {
@@ -343,15 +382,28 @@ export function MenuWindow() {
         (prev) => ({ ...prev, ui: { ...prev.ui, adsHotkey: binding } }),
         true,
       );
+    } else if (target.kind === "loadoutCycle") {
+      commitRef.current(
+        (prev) => ({ ...prev, ui: { ...prev.ui, loadoutCycleHotkey: binding } }),
+        true,
+      );
     } else if (target.kind === "profile") {
       const targetId = target.profileId;
       commitRef.current(
-        (prev) => ({
-          ...prev,
-          profiles: prev.profiles.map((p) =>
+        (prev) => {
+          const nextProfiles = prev.profiles.map((p) =>
             p.id === targetId ? { ...p, hotkey: binding } : p,
-          ),
-        }),
+          );
+          return {
+            ...prev,
+            profiles: nextProfiles,
+            loadouts: syncProfilesToLoadouts(
+              prev.loadouts,
+              prev.activeLoadoutId,
+              nextProfiles,
+            ),
+          };
+        },
         true,
       );
     }
@@ -481,8 +533,60 @@ export function MenuWindow() {
     );
   };
 
+  const handleMenuLayoutChange = (menuLayout: UiMenuLayoutMode) => {
+    commitState(
+      (prev) => ({
+        ...prev,
+        ui: { ...prev.ui, menuLayout },
+      }),
+      true,
+    );
+    void setMenuWindowLayoutSize(menuLayout);
+  };
+
+  const handleSaveCustomTheme = (rawName: string) => {
+    const cleanName = rawName.trim() || `${state.ui.theme.name} Custom`;
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "custom";
+    const saved: ThemeConfig = {
+      ...state.ui.theme,
+      id: `custom-${slug}`,
+      name: cleanName,
+    };
+    commitState(
+      (prev) => ({
+        ...prev,
+        ui: {
+          ...prev.ui,
+          uiTheme: saved.name,
+          uiAccent: saved.accent,
+          theme: saved,
+          customThemes: [
+            ...prev.ui.customThemes.filter(
+              (t) => t.name.toLowerCase() !== saved.name.toLowerCase(),
+            ),
+            saved,
+          ],
+        },
+      }),
+      true,
+    );
+  };
+
+  const handleDeleteCustomTheme = (id: string) => {
+    commitState(
+      (prev) => ({
+        ...prev,
+        ui: {
+          ...prev.ui,
+          customThemes: prev.ui.customThemes.filter((t) => t.id !== id),
+        },
+      }),
+      true,
+    );
+  };
+
   const handleAddProfile = (rawName: string) => {
-    if (state.profiles.length >= 10) return;
+    if (state.profiles.length >= MAX_PRESETS_PER_LOADOUT) return;
     const index = state.profiles.length + 1;
     const name = rawName.trim() || `Profile ${index}`;
     const newProfile: CrosshairProfile = {
@@ -492,33 +596,53 @@ export function MenuWindow() {
       config: { ...state.crosshair },
     };
     commitState(
-      (prev) => ({
-        ...prev,
-        profiles: [...prev.profiles, newProfile],
-        activeProfileId: newProfile.id,
-      }),
+      (prev) => {
+        const nextProfiles = [...prev.profiles, newProfile];
+        return {
+          ...prev,
+          profiles: nextProfiles,
+          activeProfileId: newProfile.id,
+          loadouts: syncProfilesToLoadouts(
+            prev.loadouts,
+            prev.activeLoadoutId,
+            nextProfiles,
+          ),
+        };
+      },
       true,
     );
   };
 
   const handleSaveOverProfile = (id: string) => {
     commitState(
-      (prev) => ({
-        ...prev,
-        profiles: prev.profiles.map((p) =>
+      (prev) => {
+        const nextProfiles = prev.profiles.map((p) =>
           p.id === id ? { ...p, config: { ...prev.crosshair } } : p,
-        ),
-        activeProfileId: id,
-      }),
+        );
+        return {
+          ...prev,
+          profiles: nextProfiles,
+          activeProfileId: id,
+          loadouts: syncProfilesToLoadouts(
+            prev.loadouts,
+            prev.activeLoadoutId,
+            nextProfiles,
+          ),
+        };
+      },
       true,
     );
   };
 
   const handleRenameProfile = (id: string, name: string) => {
-    commitState((prev) => ({
-      ...prev,
-      profiles: prev.profiles.map((p) => (p.id === id ? { ...p, name } : p)),
-    }));
+    commitState((prev) => {
+      const nextProfiles = prev.profiles.map((p) => (p.id === id ? { ...p, name } : p));
+      return {
+        ...prev,
+        profiles: nextProfiles,
+        loadouts: syncProfilesToLoadouts(prev.loadouts, prev.activeLoadoutId, nextProfiles),
+      };
+    });
   };
 
   const handleDeleteProfile = (id: string) => {
@@ -532,6 +656,7 @@ export function MenuWindow() {
             prev.activeProfileId === id
               ? (remaining[0]?.id ?? null)
               : prev.activeProfileId,
+          loadouts: syncProfilesToLoadouts(prev.loadouts, prev.activeLoadoutId, remaining),
         };
       },
       true,
@@ -540,12 +665,20 @@ export function MenuWindow() {
 
   const handleManualBind = (profileId: string, hotkey: string | null) => {
     commitState(
-      (prev) => ({
-        ...prev,
-        profiles: prev.profiles.map((p) =>
+      (prev) => {
+        const nextProfiles = prev.profiles.map((p) =>
           p.id === profileId ? { ...p, hotkey } : p,
-        ),
-      }),
+        );
+        return {
+          ...prev,
+          profiles: nextProfiles,
+          loadouts: syncProfilesToLoadouts(
+            prev.loadouts,
+            prev.activeLoadoutId,
+            nextProfiles,
+          ),
+        };
+      },
       true,
     );
     setRecording(null);
@@ -562,7 +695,7 @@ export function MenuWindow() {
   };
 
   const handleImportAsProfile = (config: CrosshairConfig, name: string) => {
-    if (state.profiles.length >= 10) return;
+    if (state.profiles.length >= MAX_PRESETS_PER_LOADOUT) return;
     const index = state.profiles.length + 1;
     const newProfile: CrosshairProfile = {
       id: `slot-${Date.now()}`,
@@ -571,14 +704,118 @@ export function MenuWindow() {
       config: { ...config },
     };
     commitState(
+      (prev) => {
+        const nextProfiles = [...prev.profiles, newProfile];
+        return {
+          ...prev,
+          crosshair: { ...config },
+          profiles: nextProfiles,
+          activeProfileId: newProfile.id,
+          loadouts: syncProfilesToLoadouts(
+            prev.loadouts,
+            prev.activeLoadoutId,
+            nextProfiles,
+          ),
+        };
+      },
+      true,
+    );
+  };
+
+  const handleAddLoadout = (rawName: string) => {
+    if (state.loadouts.length >= MAX_LOADOUTS) return;
+    const idx = state.loadouts.length + 1;
+    const name = rawName.trim() || `Loadout ${idx}`;
+    const seededProfiles = DEFAULT_PROFILES.map((p, i) => ({
+      ...p,
+      id: `loadout-${Date.now()}-slot-${i + 1}`,
+      config: i === 0 ? { ...state.crosshair } : { ...p.config },
+    }));
+    const created: CrosshairLoadout = {
+      id: `loadout-${Date.now()}`,
+      name,
+      hotkey: idx <= 5 ? `Ctrl+${idx}` : null,
+      profiles: seededProfiles,
+    };
+    commitState((prev) => {
+      const synced = syncProfilesToLoadouts(
+        prev.loadouts,
+        prev.activeLoadoutId,
+        prev.profiles,
+      );
+      return {
+        ...prev,
+        loadouts: [...synced, created],
+        activeLoadoutId: created.id,
+        profiles: created.profiles,
+        activeProfileId: created.profiles[0]?.id ?? null,
+        crosshair: created.profiles[0]?.config ?? prev.crosshair,
+      };
+    }, true);
+  };
+
+  const handleRenameLoadout = (id: string, name: string) => {
+    commitState((prev) => ({
+      ...prev,
+      loadouts: prev.loadouts.map((l) => (l.id === id ? { ...l, name } : l)),
+    }));
+  };
+
+  const handleDeleteLoadout = (id: string) => {
+    if (state.loadouts.length <= 1) return;
+    commitState((prev) => {
+      const remaining = prev.loadouts.filter((l) => l.id !== id);
+      if (prev.activeLoadoutId === id && remaining.length > 0) {
+        const nextActive = remaining[0];
+        const firstProfile = nextActive.profiles[0];
+        return {
+          ...prev,
+          loadouts: remaining,
+          activeLoadoutId: nextActive.id,
+          profiles: nextActive.profiles,
+          activeProfileId: firstProfile?.id ?? null,
+          crosshair: firstProfile?.config ?? prev.crosshair,
+        };
+      }
+      return { ...prev, loadouts: remaining };
+    }, true);
+  };
+
+  const handleBindLoadoutHotkey = (id: string, hotkey: string | null) => {
+    commitState(
       (prev) => ({
         ...prev,
-        crosshair: { ...config },
-        profiles: [...prev.profiles, newProfile],
-        activeProfileId: newProfile.id,
+        loadouts: prev.loadouts.map((l) => (l.id === id ? { ...l, hotkey } : l)),
       }),
       true,
     );
+  };
+
+  const handleImportLoadout = (incoming: CrosshairLoadout) => {
+    commitState((prev) => {
+      const synced = syncProfilesToLoadouts(
+        prev.loadouts,
+        prev.activeLoadoutId,
+        prev.profiles,
+      );
+      let nextLoadouts: CrosshairLoadout[];
+      if (synced.length < MAX_LOADOUTS) {
+        nextLoadouts = [...synced, incoming];
+      } else {
+        nextLoadouts = synced.map((l) =>
+          l.id === prev.activeLoadoutId ? incoming : l,
+        );
+      }
+      const firstProfile = incoming.profiles[0];
+      return {
+        ...prev,
+        loadouts: nextLoadouts,
+        activeLoadoutId: incoming.id,
+        profiles: incoming.profiles,
+        activeProfileId: firstProfile?.id ?? null,
+        crosshair: firstProfile?.config ?? prev.crosshair,
+      };
+    }, true);
   };
 
   const handleToggleMaximize = async () => {
@@ -616,9 +853,11 @@ export function MenuWindow() {
     }
   };
 
-  const { crosshair, ui, profiles, activeProfileId } = state;
+  const { crosshair, ui, profiles, activeProfileId, loadouts, activeLoadoutId } = state;
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
+  const activeLoadout = loadouts.find((l) => l.id === activeLoadoutId) ?? loadouts[0];
   const theme = ui.theme;
+  const isMinimalLayout = ui.menuLayout === "minimal";
   const isReadyInStudio =
     authLoaded && session.authenticated && Boolean(session.account?.onboardingCompleted);
 
@@ -751,100 +990,161 @@ export function MenuWindow() {
               onSessionChange={(nextSession) => setSession(nextSession)}
             />
           ) : (
-            <div className="flex min-h-0 flex-1">
-              <aside
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--surface-subtle)",
-                }}
-                className="flex w-16 shrink-0 flex-col justify-between border-r p-2.5 transition-[width] duration-200 sm:w-52 sm:p-3"
-              >
-                <nav className="space-y-1">
-                  {navItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = tab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setTab(item.id)}
-                        style={{
-                          color: active ? "var(--accent-fg)" : "var(--text-color)",
-                        }}
-                        className={`relative z-10 flex w-full items-center justify-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-bold transition-colors sm:justify-start sm:px-3 ${
-                          active ? "" : "opacity-75 hover:opacity-100"
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="active-nav-pill"
-                            transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                            className="absolute inset-0 -z-10 rounded-xl bg-[var(--accent)] shadow-[0_0_20px_var(--accent-glow)]"
-                          />
-                        )}
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className="hidden truncate sm:inline">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </nav>
-
-                <div className="space-y-2">
-                  <div
-                    style={{
-                      backgroundColor: "var(--surface-input)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                    className="hidden space-y-2 rounded-xl border p-3 text-[10px] sm:block"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--muted-text)]">Toggle Menu</span>
-                      <span className="font-mono font-bold text-[var(--accent)]">
-                        {ui.hotkey}
+            <div className={`flex min-h-0 flex-1 ${isMinimalLayout ? "flex-col" : ""}`}>
+              {isMinimalLayout ? (
+                <div
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--surface-subtle)",
+                  }}
+                  className="shrink-0 space-y-2 border-b px-3 py-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-[var(--accent)]">
+                        {activeLoadout?.name ?? "Loadout 1"}
                       </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--muted-text)]">ADS Quick-Hide</span>
-                      <span className="font-mono font-bold text-[var(--accent)]">
-                        {ui.adsHotkey ?? "None"}
+                      <span className="opacity-50">·</span>
+                      <span className="font-semibold">
+                        {activeProfile?.name ?? "Custom"}
                       </span>
-                    </div>
-                    <div
-                      style={{ borderColor: "var(--border-subtle)" }}
-                      className="border-t pt-2 text-[10px] text-[var(--muted-text)]"
-                    >
-                      {theme.name} ·{" "}
-                      {theme.surfaceMode === "liquid-glass" ? "Liquid Glass" : "Solid"}
-                    </div>
-                  </div>
-
-                  {/* Signed-in Local Account Chip */}
-                  <div
-                    style={{
-                      backgroundColor: "var(--surface-input)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                    className="flex items-center justify-between gap-2 rounded-xl border p-2 text-[10px]"
-                  >
-                    <div className="hidden min-w-0 sm:block">
-                      <div className="truncate font-bold">
-                        @{session.account?.username}
-                      </div>
-                      <div className="truncate text-[9px] text-[var(--muted-text)]">
-                        Local Vault
-                      </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => void handleSignOut()}
-                      className="mx-auto rounded-lg border border-rose-500/20 bg-rose-500/10 p-1.5 text-rose-300 transition hover:bg-rose-500/20 sm:mx-0"
-                      title="Sign Out"
+                      onClick={() => handleMenuLayoutChange("classic")}
+                      style={{
+                        backgroundColor: "var(--surface-input)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                      className="rounded-md border px-2 py-0.5 text-[10px] font-bold transition hover:border-[var(--accent)]"
                     >
-                      <LogOut className="h-3.5 w-3.5" />
+                      Classic View
                     </button>
                   </div>
+                  <nav className="grid grid-cols-6 gap-1">
+                    {navItems.map((item) => {
+                      const Icon = item.icon;
+                      const active = tab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setTab(item.id)}
+                          style={{
+                            backgroundColor: active ? "var(--accent)" : "var(--surface-input)",
+                            color: active ? "var(--accent-fg)" : "var(--text-color)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                          className="flex flex-col items-center justify-center gap-0.5 rounded-lg border py-1.5 text-[9px] font-bold transition"
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          <span className="truncate">{item.label.split(" ")[0]}</span>
+                        </button>
+                      );
+                    })}
+                  </nav>
                 </div>
-              </aside>
+              ) : (
+                <aside
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--surface-subtle)",
+                  }}
+                  className="flex w-16 shrink-0 flex-col justify-between border-r p-2.5 transition-[width] duration-200 sm:w-52 sm:p-3"
+                >
+                  <nav className="space-y-1">
+                    {navItems.map((item) => {
+                      const Icon = item.icon;
+                      const active = tab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setTab(item.id)}
+                          style={{
+                            color: active ? "var(--accent-fg)" : "var(--text-color)",
+                          }}
+                          className={`relative z-10 flex w-full items-center justify-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-bold transition-colors sm:justify-start sm:px-3 ${
+                            active ? "" : "opacity-75 hover:opacity-100"
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="active-nav-pill"
+                              transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                              className="absolute inset-0 -z-10 rounded-xl bg-[var(--accent)] shadow-[0_0_20px_var(--accent-glow)]"
+                            />
+                          )}
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="hidden truncate sm:inline">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="space-y-2">
+                    <div
+                      style={{
+                        backgroundColor: "var(--surface-input)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                      className="hidden space-y-2 rounded-xl border p-3 text-[10px] sm:block"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--muted-text)]">Toggle Menu</span>
+                        <span className="font-mono font-bold text-[var(--accent)]">
+                          {ui.hotkey}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--muted-text)]">Loadout Cycle</span>
+                        <span className="font-mono font-bold text-[var(--accent)]">
+                          {ui.loadoutCycleHotkey ?? "None"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--muted-text)]">ADS Quick-Hide</span>
+                        <span className="font-mono font-bold text-[var(--accent)]">
+                          {ui.adsHotkey ?? "None"}
+                        </span>
+                      </div>
+                      <div
+                        style={{ borderColor: "var(--border-subtle)" }}
+                        className="border-t pt-2 text-[10px] text-[var(--muted-text)]"
+                      >
+                        {theme.name} ·{" "}
+                        {theme.surfaceMode === "liquid-glass" ? "Liquid Glass" : "Solid"}
+                      </div>
+                    </div>
+
+                    {/* Signed-in Local Account Chip */}
+                    <div
+                      style={{
+                        backgroundColor: "var(--surface-input)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                      className="flex items-center justify-between gap-2 rounded-xl border p-2 text-[10px]"
+                    >
+                      <div className="hidden min-w-0 sm:block">
+                        <div className="truncate font-bold">
+                          @{session.account?.username}
+                        </div>
+                        <div className="truncate text-[9px] text-[var(--muted-text)]">
+                          Local Vault
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleSignOut()}
+                        className="mx-auto rounded-lg border border-rose-500/20 bg-rose-500/10 p-1.5 text-rose-300 transition hover:bg-rose-500/20 sm:mx-0"
+                        title="Sign Out"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </aside>
+              )}
 
               <main className="luair-scroll min-w-0 flex-1 overflow-y-auto p-4 text-xs sm:p-5">
                 <AnimatePresence mode="wait">
@@ -878,6 +1178,9 @@ export function MenuWindow() {
                       <ProfilesTab
                         profiles={profiles}
                         activeProfileId={activeProfileId}
+                        loadouts={loadouts}
+                        activeLoadoutId={activeLoadoutId}
+                        loadoutCycleHotkey={ui.loadoutCycleHotkey}
                         currentCrosshair={crosshair}
                         enableProfileHotkeys={ui.enableProfileHotkeys}
                         recordingProfileId={
@@ -905,6 +1208,12 @@ export function MenuWindow() {
                         onManualBind={handleManualBind}
                         onImportCrosshair={handleImportCrosshair}
                         onImportAsProfile={handleImportAsProfile}
+                        onSelectLoadout={(id) => void selectLoadout(id)}
+                        onAddLoadout={handleAddLoadout}
+                        onRenameLoadout={handleRenameLoadout}
+                        onDeleteLoadout={handleDeleteLoadout}
+                        onBindLoadoutHotkey={handleBindLoadoutHotkey}
+                        onImportLoadout={handleImportLoadout}
                         onAiApplied={(nextState) => setState(nextState)}
                       />
                     )}
@@ -924,7 +1233,12 @@ export function MenuWindow() {
                     {tab === "theme" && (
                       <ThemeTab
                         theme={theme}
+                        customThemes={ui.customThemes}
+                        menuLayout={ui.menuLayout}
                         onChangeTheme={handleThemeChange}
+                        onChangeMenuLayout={handleMenuLayoutChange}
+                        onSaveCustomTheme={handleSaveCustomTheme}
+                        onDeleteCustomTheme={handleDeleteCustomTheme}
                         onAiApplied={(nextState) => setState(nextState)}
                       />
                     )}
@@ -940,8 +1254,11 @@ export function MenuWindow() {
                       <SettingsTab
                         menuHotkey={ui.hotkey}
                         adsHotkey={ui.adsHotkey}
+                        loadoutCycleHotkey={ui.loadoutCycleHotkey}
                         recordingKind={
-                          recording?.kind === "menu" || recording?.kind === "ads"
+                          recording?.kind === "menu" ||
+                          recording?.kind === "ads" ||
+                          recording?.kind === "loadoutCycle"
                             ? recording.kind
                             : null
                         }
